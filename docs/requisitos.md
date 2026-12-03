@@ -1,0 +1,71 @@
+# Levantamento de requisitos – ArenaPro
+
+## Como este levantamento foi feito
+Não houve entrevista com uma arena real. As respostas abaixo são **premissas**
+que defini a partir do que conheço de arenas de areia, de conversas informais
+com jogadores e da análise de apps de reserva de quadra que já existem.
+
+## 1. Perguntas e premissas
+
+### Agendamento
+- Como as reservas são feitas hoje?
+  - **Premissa:** As reservas são feitas pelo WhatsApp e depois registradas manualmente em um caderno.
+- Qual a duração de uma reserva (1h, 1h30)? Existe horário mínimo?
+  - **Premissa:** A duração padrão de uma reserva é de 1 hora.
+- Quais os horários de funcionamento? Abre em feriados?
+  - **Premissa:** A arena funciona praticamente o dia todo, inclusive em feriados.
+- O que acontece quando o cliente cancela? E quando não aparece (no-show)?
+  - **Premissa:** Não há informação precisa. Acredita-se que, nos jogos de beach tennis, os participantes confirmam a presença até um horário limite, o que permite avisar com antecedência quando alguém não vai comparecer.
+
+### Cobrança
+- Como o cliente paga: hora avulsa, mensalidade ou pacote de aulas?
+  - **Premissa:** As aulas são cobradas por mensalidade, e os jogos são cobrados por horário reservado.
+- O preço muda por horário (ex.: noite mais cara)?
+  - **Premissa:** Acredita-se que o preço não varia conforme o horário.
+- Como o dono sabe quem está devendo?
+  - **Premissa:** O dono confere no caderno quem ainda não pagou a mensalidade e cobra cada aluno individualmente pelo WhatsApp. Esse controle manual é demorado e sujeito a esquecimentos.
+
+### Turmas, professores e presença
+- Quais modalidades têm aula? Quantos alunos por turma?
+  - **Premissa:** Há aulas de beach tennis, vôlei, futevôlei, treinamento funcional e beach tennis kids.
+- Como é feita a chamada hoje?
+  - **Premissa:** A chamada é feita por mensagem no WhatsApp.
+- Como funciona o pacote de aulas (quantas aulas, validade)?
+  - **Premissa:** Acredita-se que o plano seja de 1 aula por semana, com mensalidade de valor fictício R$ 120,00.
+
+### Clima
+- O que acontece com as aulas e reservas quando chove?
+  - **Premissa:** As quadras são cobertas, então a chuva não afeta as aulas nem as reservas.
+- Como os alunos são avisados?
+  - **Premissa:** Como as quadras são cobertas, o clima não é um problema e as aulas não são canceladas. Por isso, não existe um processo de aviso por clima.
+
+### Dores
+- O que mais dá dor de cabeça no dia a dia da arena?
+  - **Premissa:** A principal dificuldade é a ausência de um sistema que agilize a gestão de reservas, aulas e cobranças.
+
+## 2. Requisitos funcionais (RF)
+- RF01 – O sistema deve permitir que o cliente reserve uma quadra informando data e horário.
+- RF02 – O sistema deve permitir que o cliente cancele uma reserva.
+- RF03 – O sistema deve permitir que o professor registre a presença dos alunos de uma turma.
+- RF04 – O sistema deve permitir cadastrar turmas por modalidade (beach tennis, vôlei, futevôlei, funcional e beach tennis kids).
+- RF05 – O sistema deve exibir a lista de clientes com pagamentos em atraso.
+
+## 3. Requisitos não funcionais (RNF)
+- RNF01 – As senhas devem ser armazenadas criptografadas (bcrypt).
+- RNF02 – O sistema deve funcionar bem no navegador do celular (layout responsivo).
+- RNF03 – A API deve ser desenvolvida em Node.js com TypeScript e rodar em Docker.
+
+## 4. Regras de negócio (RN)
+- RN01 – Uma quadra não pode ter duas reservas no mesmo horário.
+- RN02 – Cada reserva tem duração padrão de 1 hora.
+- RN03 – A arena funciona todos os dias, inclusive em feriados.
+- RN04 – O cliente deve confirmar a presença até um horário limite antes do jogo.
+- RN05 – A reserva só é confirmada após o pagamento.
+
+## 5. Glossário
+- **No-show:** cliente que reservou e não compareceu. Se a reserva já foi paga,
+  o dono não tem prejuízo; se não foi paga, o horário fica vago e a arena deixa de faturar.
+
+## 6. Decisões de escopo
+- O aviso de cancelamento por clima foi retirado do MVP, porque as quadras são
+  cobertas e as aulas não são canceladas por chuva.
