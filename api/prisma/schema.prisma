@@ -1,0 +1,43 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Papel {
+  ADMIN
+  PROFESSOR
+  ALUNO
+}
+
+enum Modalidade {
+  VOLEI
+  FUTEVOLEI
+  BEACH_TENNIS
+  FUNCIONAL
+}
+
+model Usuario {
+  id        Int      @id @default(autoincrement())
+  nome      String
+  email     String   @unique
+  senhaHash String   @map("senha_hash")
+  papel     Papel    @default(ALUNO)
+  criadoEm  DateTime @default(now()) @map("criado_em")
+
+  @@map("usuarios")
+}
+
+model Quadra {
+  id          Int          @id @default(autoincrement())
+  nome        String       @unique
+  modalidades Modalidade[]
+  coberta     Boolean      @default(true)
+  ativa       Boolean      @default(true)
+  criadoEm    DateTime     @default(now()) @map("criado_em")
+
+  @@map("quadras")
+}
