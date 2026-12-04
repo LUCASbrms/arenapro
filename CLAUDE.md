@@ -1,0 +1,59 @@
+# ArenaPro
+
+Projeto de portfólio (mentoria) de um Desenvolvedor Full Stack Júnior.
+Sistema de gestão para arena de esportes de areia: reservas de quadra, turmas e presença, planos e pagamentos simulados.
+
+## Regras de trabalho
+
+- **Não faça commits nem push.** O próprio usuário commita e faz o push.
+- **Explique em português o que cada arquivo faz** ao criá-lo ou alterá-lo. O usuário precisa saber explicar o código em entrevista.
+- **Use somente dados fictícios** (seed, testes, exemplos).
+- Mostre o plano antes de criar arquivos em tarefas novas.
+- Comunicação, nomes de domínio (models, rotas, campos) e documentação em português.
+
+## Estrutura (monorepo)
+
+- `docs/requisitos.md`: levantamento de requisitos com premissas. As quadras são cobertas, por isso o aviso de clima ficou fora do MVP.
+- `docs/aprendizados.md`: anotações de aprendizado.
+- `api/`: backend.
+- `web/`: frontend (ainda vazio).
+- `docker-compose.yml`: serviços `db` (PostgreSQL 17, porta **5433** no host) e `api` (porta 3333).
+
+## API (`api/`)
+
+- Node + **Express 5** + TypeScript (`tsx` em dev, `tsc` no build, saída CommonJS).
+- **Prisma 7** (`prisma@7`) com `@prisma/adapter-pg`.
+  - **Não use Prisma 8 e não rode `npx prisma init`.**
+  - Config em `api/prisma.config.ts`; schema em `api/prisma/schema.prisma`.
+  - Client gerado em `api/src/generated/prisma` (no .gitignore; rode `npm run db:generate`).
+  - Instância única em `api/src/lib/prisma.ts`.
+- Tabelas: `usuarios` (papel ADMIN/PROFESSOR/ALUNO) e `quadras` (nome único, modalidades, coberta, ativa).
+- Seed: `api/prisma/seed.ts` (dados fictícios).
+- Organização em camadas por módulo: `src/modules/<modulo>/` com `*.routes.ts` → `*.controller.ts` (HTTP + validação Zod) → `*.service.ts` (regras + Prisma, sem Express) e `*.schemas.ts` (Zod).
+- Erros: `src/errors/AppError.ts` (erros esperados com status) e `src/middlewares/errorHandler.ts` (formato único `{ erro: { codigo, mensagem, detalhes? } }`; Zod/JSON inválido → 400, AppError → status dele, Prisma P2002 → 409, resto → 500). Express 5 repassa erros async sozinho: sem try/catch nos controllers.
+- Rotas: `GET /health`; quadras: `GET /quadras` (`?incluirInativas=true`), `GET /quadras/:id`, `POST /quadras`, `PATCH /quadras/:id`, `DELETE /quadras/:id` (soft delete: `ativa = false`).
+- Decisões adiadas: reativar quadra; nome único sem diferenciar maiúsculas.
+- Scripts: `dev`, `build`, `start`, `db:generate`, `db:migrate`, `db:seed`, `test`, `test:db`.
+- `.env` (ver `.env.example`): `DATABASE_URL=postgresql://arenapro:arenapro@localhost:5433/arenapro`.
+
+## Testes
+
+- Jest + Supertest + `@swc/jest` (não `ts-jest`, por causa do TypeScript 7), em `api/tests/`.
+- Integração com banco real separado `arenapro_test` (`.env.test`, ver `.env.test.example`). `tests/setup.ts` recusa rodar em outro banco e limpa as tabelas antes de cada teste.
+- `npm run test:db` aplica as migrations no banco de teste (rodar após cada migration nova); `npm test` roda os testes.
+
+## Como rodar localmente
+
+```bash
+docker compose up -d db
+cd api
+npm install
+npm run db:generate
+npm run db:migrate
+npm run db:seed
+npm run dev
+
+# testes
+npm run test:db
+npm test
+```
