@@ -31,15 +31,24 @@ Sistema de gestão para arena de esportes de areia: reservas de quadra, turmas e
 - Seed: `api/prisma/seed.ts` (dados fictícios).
 - Organização em camadas por módulo: `src/modules/<modulo>/` com `*.routes.ts` → `*.controller.ts` (HTTP + validação Zod) → `*.service.ts` (regras + Prisma, sem Express) e `*.schemas.ts` (Zod).
 - Erros: `src/errors/AppError.ts` (erros esperados com status) e `src/middlewares/errorHandler.ts` (formato único `{ erro: { codigo, mensagem, detalhes? } }`; Zod/JSON inválido → 400, AppError → status dele, Prisma P2002 → 409, resto → 500). Express 5 repassa erros async sozinho: sem try/catch nos controllers.
-- Rotas: `GET /health`; quadras: `GET /quadras` (`?incluirInativas=true`), `GET /quadras/:id`, `POST /quadras`, `PATCH /quadras/:id`, `DELETE /quadras/:id` (soft delete: `ativa = false`).
-- Decisões adiadas: reativar quadra; nome único sem diferenciar maiúsculas.
+- Rotas:
+  - `GET /health`
+  - auth: `POST /auth/cadastro` (sempre cria ALUNO; mandar `papel` → 400), `POST /auth/login` (→ `{ token, usuario }`), `GET /auth/me` (exige token).
+  - quadras: `GET /quadras` (`?incluirInativas=true`) e `GET /quadras/:id` públicas; `POST /quadras`, `PATCH /quadras/:id`, `DELETE /quadras/:id` (soft delete: `ativa = false`) só ADMIN.
+- Autenticação (JWT):
+  - `src/lib/jwt.ts`: HS256 fixo na geração e na verificação; payload `{ sub: id, papel }`; a API não sobe sem `JWT_SECRET` (mín. 32 caracteres).
+  - `src/middlewares/autenticar.ts` (→ 401, preenche `req.usuario`) e `autorizar(...papeis)` (→ 403). Ordem nas rotas: `autenticar → autorizar → controller`. Tipo de `req.usuario` em `src/types/express.d.ts`.
+  - Login com erro genérico ("E-mail ou senha inválidos") para e-mail inexistente e senha errada, com hash falso para igualar o tempo. A senha (`senhaHash`) nunca sai da API. E-mail salvo em minúsculas.
+  - ADMIN e PROFESSOR só vêm do seed por enquanto (senha fictícia `senha123`). O papel fica no token: mudança de papel só vale após o token expirar.
+- Decisões adiadas: reativar quadra; nome único de quadra sem diferenciar maiúsculas; refresh token/logout; rate limit no login; rota para ADMIN criar professores.
 - Scripts: `dev`, `build`, `start`, `db:generate`, `db:migrate`, `db:seed`, `test`, `test:db`.
-- `.env` (ver `.env.example`): `DATABASE_URL=postgresql://arenapro:arenapro@localhost:5433/arenapro`.
+- `.env` (fora do git; ver `.env.example`): `PORT`, `DATABASE_URL` (porta 5433), `JWT_SECRET`, `JWT_EXPIRES_IN`. O serviço `api` do docker-compose lê `api/.env` via `env_file`.
+- `npm audit`: 3 "high" vêm do `effect` (dependência do Prisma 7); `npm audit fix --force` rebaixaria para Prisma 6, então não rodar.
 
 ## Testes
 
 - Jest + Supertest + `@swc/jest` (não `ts-jest`, por causa do TypeScript 7), em `api/tests/`.
-- Integração com banco real separado `arenapro_test` (`.env.test`, ver `.env.test.example`). `tests/setup.ts` recusa rodar em outro banco e limpa as tabelas antes de cada teste.
+- Integração com banco real separado `arenapro_test` (`.env.test`, ver `.env.test.example`). `tests/setup.ts` recusa rodar em outro banco e limpa as tabelas antes de cada teste. `tests/helpers/auth.ts` → `headerDoPapel(papel)` cria um usuário fictício e devolve o header `Authorization`.
 - `npm run test:db` aplica as migrations no banco de teste (rodar após cada migration nova); `npm test` roda os testes.
 
 ## Como rodar localmente

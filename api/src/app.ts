@@ -1,4 +1,5 @@
 import express from "express";
+import { authRoutes } from "./modules/auth/auth.routes";
 import { quadrasRoutes } from "./modules/quadras/quadras.routes";
 import { errorHandler, rotaNaoEncontrada } from "./middlewares/errorHandler";
 
@@ -10,6 +11,7 @@ app.get("/health", (_req, res) => {
   res.json({ status: "ok" });
 });
 
+app.use("/auth", authRoutes);
 app.use("/quadras", quadrasRoutes);
 
 // A ordem importa: estes dois vêm depois de todas as rotas.

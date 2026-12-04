@@ -7,9 +7,10 @@ if (!process.env.DATABASE_URL?.includes("arenapro_test")) {
   throw new Error("Os testes só podem rodar no banco arenapro_test. Use: npm test");
 }
 
-// Cada teste começa com a tabela de quadras vazia, sem depender dos outros.
+// Cada teste começa com as tabelas vazias, sem depender dos outros.
 beforeEach(async () => {
   await prisma.quadra.deleteMany();
+  await prisma.usuario.deleteMany();
 });
 
 // Fecha a conexão com o banco para o Jest conseguir encerrar.

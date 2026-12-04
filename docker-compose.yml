@@ -17,6 +17,10 @@ services:
 
   api:
     build: ./api
+    # Lê JWT_SECRET e JWT_EXPIRES_IN do api/.env (fora do git).
+    # As variáveis em "environment" abaixo têm prioridade sobre o arquivo.
+    env_file:
+      - ./api/.env
     environment:
       PORT: 3333
       DATABASE_URL: postgresql://arenapro:arenapro@db:5432/arenapro

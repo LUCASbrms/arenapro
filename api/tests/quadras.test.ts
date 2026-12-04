@@ -1,6 +1,7 @@
 import request from "supertest";
 import app from "../src/app";
 import { prisma } from "../src/lib/prisma";
+import { headerDoPapel } from "./helpers/auth";
 
 // Testes de integração: o Supertest faz requisições HTTP reais ao app Express
 // (sem subir servidor em porta) e o Prisma acessa o banco de teste de verdade.
@@ -12,9 +13,55 @@ function criarNoBanco(dados: { nome: string; ativa?: boolean }) {
   return prisma.quadra.create({ data: { modalidades: ["FUTEVOLEI"], ...dados } });
 }
 
+// Header "Authorization: Bearer <token>" de um ADMIN, usado nas rotas de escrita.
+// Recriado antes de cada teste, porque o setup limpa a tabela de usuários.
+let admin: Record<string, string>;
+beforeEach(async () => {
+  admin = await headerDoPapel("ADMIN");
+});
+
+describe("proteção das rotas de escrita", () => {
+  const rotasDeEscrita = [
+    { metodo: "post", url: () => "/quadras" },
+    { metodo: "patch", url: (id: number) => `/quadras/${id}` },
+    { metodo: "delete", url: (id: number) => `/quadras/${id}` },
+  ] as const;
+
+  describe.each(rotasDeEscrita)("$metodo", ({ metodo, url }) => {
+    it("retorna 401 sem token", async () => {
+      const quadra = await criarNoBanco({ nome: "Quadra 1" });
+
+      const res = await request(app)[metodo](url(quadra.id)).send({ coberta: false });
+
+      expect(res.status).toBe(401);
+    });
+
+    it.each(["ALUNO", "PROFESSOR"] as const)("retorna 403 para %s", async (papel) => {
+      const quadra = await criarNoBanco({ nome: "Quadra 1" });
+
+      const res = await request(app)[metodo](url(quadra.id))
+        .set(await headerDoPapel(papel))
+        .send({ coberta: false });
+
+      expect(res.status).toBe(403);
+      expect(res.body.erro.codigo).toBe("SEM_PERMISSAO");
+      // Nada mudou no banco
+      const noBanco = await prisma.quadra.findUnique({ where: { id: quadra.id } });
+      expect(noBanco).toMatchObject({ coberta: true, ativa: true });
+    });
+  });
+
+  it("GET continua público (sem token)", async () => {
+    const quadra = await criarNoBanco({ nome: "Quadra 1" });
+
+    expect((await request(app).get("/quadras")).status).toBe(200);
+    expect((await request(app).get(`/quadras/${quadra.id}`)).status).toBe(200);
+  });
+});
+
 describe("POST /quadras", () => {
   it("cria uma quadra e retorna 201", async () => {
-    const res = await request(app).post("/quadras").send(quadraValida);
+    const res = await request(app).post("/quadras").set(admin).send(quadraValida);
 
     expect(res.status).toBe(201);
     expect(res.body).toMatchObject({ ...quadraValida, coberta: true, ativa: true });
@@ -22,14 +69,14 @@ describe("POST /quadras", () => {
   });
 
   it("remove espaços nas pontas do nome", async () => {
-    const res = await request(app).post("/quadras").send({ ...quadraValida, nome: "  Quadra A  " });
+    const res = await request(app).post("/quadras").set(admin).send({ ...quadraValida, nome: "  Quadra A  " });
 
     expect(res.status).toBe(201);
     expect(res.body.nome).toBe("Quadra A");
   });
 
   it("retorna 400 com detalhes quando os dados são inválidos", async () => {
-    const res = await request(app).post("/quadras").send({ nome: "Q", modalidades: [] });
+    const res = await request(app).post("/quadras").set(admin).send({ nome: "Q", modalidades: [] });
 
     expect(res.status).toBe(400);
     expect(res.body.erro.codigo).toBe("VALIDACAO");
@@ -38,13 +85,13 @@ describe("POST /quadras", () => {
   });
 
   it("retorna 400 para modalidade inexistente", async () => {
-    const res = await request(app).post("/quadras").send({ nome: "Quadra X", modalidades: ["SURFE"] });
+    const res = await request(app).post("/quadras").set(admin).send({ nome: "Quadra X", modalidades: ["SURFE"] });
 
     expect(res.status).toBe(400);
   });
 
   it("retorna 400 para campos desconhecidos (ex.: ativa)", async () => {
-    const res = await request(app).post("/quadras").send({ ...quadraValida, ativa: false });
+    const res = await request(app).post("/quadras").set(admin).send({ ...quadraValida, ativa: false });
 
     expect(res.status).toBe(400);
   });
@@ -52,7 +99,7 @@ describe("POST /quadras", () => {
   it("retorna 409 quando o nome já existe", async () => {
     await criarNoBanco({ nome: quadraValida.nome });
 
-    const res = await request(app).post("/quadras").send(quadraValida);
+    const res = await request(app).post("/quadras").set(admin).send(quadraValida);
 
     expect(res.status).toBe(409);
     expect(res.body.erro.codigo).toBe("NOME_EM_USO");
@@ -60,7 +107,7 @@ describe("POST /quadras", () => {
 
   it("retorna 400 para JSON malformado", async () => {
     const res = await request(app)
-      .post("/quadras")
+      .post("/quadras").set(admin)
       .set("Content-Type", "application/json")
       .send('{"nome": ');
 
@@ -125,7 +172,7 @@ describe("PATCH /quadras/:id", () => {
   it("edita só os campos enviados", async () => {
     const quadra = await criarNoBanco({ nome: "Quadra 1" });
 
-    const res = await request(app).patch(`/quadras/${quadra.id}`).send({ coberta: false });
+    const res = await request(app).patch(`/quadras/${quadra.id}`).set(admin).send({ coberta: false });
 
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ nome: "Quadra 1", coberta: false, modalidades: ["FUTEVOLEI"] });
@@ -134,7 +181,7 @@ describe("PATCH /quadras/:id", () => {
   it("permite reenviar o próprio nome", async () => {
     const quadra = await criarNoBanco({ nome: "Quadra 1" });
 
-    const res = await request(app).patch(`/quadras/${quadra.id}`).send({ nome: "Quadra 1" });
+    const res = await request(app).patch(`/quadras/${quadra.id}`).set(admin).send({ nome: "Quadra 1" });
 
     expect(res.status).toBe(200);
   });
@@ -143,7 +190,7 @@ describe("PATCH /quadras/:id", () => {
     await criarNoBanco({ nome: "Quadra 1" });
     const quadra2 = await criarNoBanco({ nome: "Quadra 2" });
 
-    const res = await request(app).patch(`/quadras/${quadra2.id}`).send({ nome: "Quadra 1" });
+    const res = await request(app).patch(`/quadras/${quadra2.id}`).set(admin).send({ nome: "Quadra 1" });
 
     expect(res.status).toBe(409);
   });
@@ -151,13 +198,13 @@ describe("PATCH /quadras/:id", () => {
   it("retorna 400 com body vazio", async () => {
     const quadra = await criarNoBanco({ nome: "Quadra 1" });
 
-    const res = await request(app).patch(`/quadras/${quadra.id}`).send({});
+    const res = await request(app).patch(`/quadras/${quadra.id}`).set(admin).send({});
 
     expect(res.status).toBe(400);
   });
 
   it("retorna 404 quando não existe", async () => {
-    const res = await request(app).patch("/quadras/999999").send({ coberta: false });
+    const res = await request(app).patch("/quadras/999999").set(admin).send({ coberta: false });
 
     expect(res.status).toBe(404);
   });
@@ -167,7 +214,7 @@ describe("DELETE /quadras/:id", () => {
   it("desativa a quadra (soft delete) e retorna 204", async () => {
     const quadra = await criarNoBanco({ nome: "Quadra 1" });
 
-    const res = await request(app).delete(`/quadras/${quadra.id}`);
+    const res = await request(app).delete(`/quadras/${quadra.id}`).set(admin);
 
     expect(res.status).toBe(204);
     // Continua no banco, só que inativa
@@ -179,7 +226,7 @@ describe("DELETE /quadras/:id", () => {
   });
 
   it("retorna 404 quando não existe", async () => {
-    const res = await request(app).delete("/quadras/999999");
+    const res = await request(app).delete("/quadras/999999").set(admin);
 
     expect(res.status).toBe(404);
   });
