@@ -1,0 +1,93 @@
+# CI da API: a cada push e pull request na main, sobe um PostgreSQL descartável,
+# instala as dependências, aplica as migrations, checa os tipos e roda os testes.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# Menor privilégio: o CI só precisa ler o código.
+permissions:
+  contents: read
+
+# Dois pushes seguidos no mesmo branch: cancela a execução antiga e roda só a nova.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  api:
+    name: API (tsc + testes)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    # Container que sobe junto com o job e é destruído no final.
+    services:
+      postgres:
+        image: postgres:17-alpine
+        # Valores fictícios: só existem dentro desta execução do CI.
+        env:
+          POSTGRES_USER: arenapro
+          POSTGRES_PASSWORD: arenapro
+          POSTGRES_DB: arenapro_test
+        ports:
+          - 5432:5432
+        # Os passos só começam quando o banco estiver aceitando conexões.
+        options: >-
+          --health-cmd "pg_isready -U arenapro"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    # Variáveis para todos os passos. Valores fictícios, só para o CI:
+    # nenhum segredo real fica no repositório. O .env.test não existe aqui
+    # (está no .gitignore), então o dotenv dos scripts usa estes valores.
+    # A URL aponta para arenapro_test, por isso a trava do tests/setup.ts deixa rodar.
+    env:
+      DATABASE_URL: postgresql://arenapro:arenapro@localhost:5432/arenapro_test
+      JWT_SECRET: segredo-ficticio-usado-somente-no-ci-0000
+      JWT_EXPIRES_IN: 1h
+
+    defaults:
+      run:
+        working-directory: api
+
+    steps:
+      - name: Baixa o código
+        uses: actions/checkout@v7
+
+      - name: Instala o Node 24 (com cache do npm)
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: api/package-lock.json
+
+      - name: Instala as dependências (exatamente as do package-lock)
+        run: npm ci
+
+      - name: Gera o Prisma Client
+        run: npm run db:generate
+
+      - name: Aplica as migrations no banco de teste
+        run: npm run test:db
+
+      - name: Checa os tipos (tsc --noEmit)
+        run: npm run typecheck
+
+      - name: Roda os testes (Jest + Supertest)
+        run: npm test
+
+      # Prova de que a trava funciona: com um banco que não é o arenapro_test,
+      # os testes PRECISAM falhar. Se passarem, este passo quebra o CI.
+      - name: Confere a trava de segurança dos testes
+        run: |
+          if DATABASE_URL=postgresql://arenapro:arenapro@localhost:5432/arenapro npx jest > trava.log 2>&1; then
+            cat trava.log
+            echo "ERRO: os testes rodaram fora do arenapro_test"
+            exit 1
+          fi
+          grep -q "Os testes só podem rodar no banco arenapro_test" trava.log
+          echo "OK: a trava bloqueou o banco errado"

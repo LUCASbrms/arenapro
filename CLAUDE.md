@@ -49,7 +49,16 @@ Sistema de gestão para arena de esportes de areia: reservas de quadra, turmas e
 
 - Jest + Supertest + `@swc/jest` (não `ts-jest`, por causa do TypeScript 7), em `api/tests/`.
 - Integração com banco real separado `arenapro_test` (`.env.test`, ver `.env.test.example`). `tests/setup.ts` recusa rodar em outro banco e limpa as tabelas antes de cada teste. `tests/helpers/auth.ts` → `headerDoPapel(papel)` cria um usuário fictício e devolve o header `Authorization`.
-- `npm run test:db` aplica as migrations no banco de teste (rodar após cada migration nova); `npm test` roda os testes.
+- `npm run test:db` aplica as migrations no banco de teste (rodar após cada migration nova); `npm test` roda os testes; `npm run typecheck` roda o `tsc --noEmit`.
+- Nos scripts, use o binário **`dotenv-cli`**, nunca `dotenv`: o pacote `dotenv` v18 também registra um binário `dotenv` com outra sintaxe, e qual deles vence depende da ordem de instalação (quebra no `npm ci` limpo). Sem o arquivo `.env.test`, o `dotenv-cli` usa as variáveis do ambiente.
+
+## CI (GitHub Actions)
+
+- `.github/workflows/ci.yml`: em push e pull request na `main`. Service PostgreSQL 17 (`arenapro_test`, porta 5432), Node 24 com cache do npm, `working-directory: api`.
+- Passos: `npm ci` → `db:generate` → `test:db` → `typecheck` → `test` → passo que roda os testes com um banco errado e exige que a trava do `tests/setup.ts` bloqueie.
+- `DATABASE_URL`, `JWT_SECRET` e `JWT_EXPIRES_IN` são fictícios e ficam no próprio YAML (nada de segredo real). Segredo de verdade iria em GitHub Secrets.
+- Badge no `README.md` (repositório público `LUCASbrms/arenapro`).
+- Para simular o CI localmente: copiar só os arquivos versionados (`git ls-files --cached --others --exclude-standard`) para uma pasta temporária, subir um Postgres limpo em outra porta e rodar os passos na ordem.
 
 ## Como rodar localmente
 

@@ -10,8 +10,9 @@
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",
     "db:seed": "prisma db seed",
-    "test": "dotenv -e .env.test -o -- jest --runInBand",
-    "test:db": "dotenv -e .env.test -o -- prisma migrate deploy"
+    "typecheck": "tsc --noEmit",
+    "test": "dotenv-cli -e .env.test -o -- jest --runInBand",
+    "test:db": "dotenv-cli -e .env.test -o -- prisma migrate deploy"
   },
   "keywords": [],
   "author": "",
