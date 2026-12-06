@@ -1,5 +1,205 @@
-# arenapro
+# ArenaPro
 
 [![CI](https://github.com/LUCASbrms/arenapro/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/LUCASbrms/arenapro/actions/workflows/ci.yml)
 
-A cada push e pull request na `main`, o GitHub Actions sobe um PostgreSQL 17, aplica as migrations, checa os tipos (`tsc`) e roda os testes da API (Jest + Supertest).
+Sistema de gestão para arenas de esportes de areia: reservas de quadra, turmas com controle de presença, planos e pagamentos simulados.
+
+> Projeto de portfólio em desenvolvimento. Hoje existe a **API** (backend). O frontend entra no roadmap.
+
+---
+
+## O problema
+
+Em muitas arenas de areia (beach tennis, vôlei, futevôlei), a gestão do dia a dia acontece no **WhatsApp e no caderno**:
+
+- **Reservas** são combinadas por mensagem e depois anotadas à mão. Fica fácil marcar dois jogos no mesmo horário ou perder o registro de uma reserva.
+- **Chamada das aulas** é feita por mensagem no WhatsApp, sem histórico organizado de presença.
+- **Cobrança de mensalidades**: o dono confere no caderno quem ainda não pagou e cobra cada aluno individualmente. É demorado e sujeito a esquecimentos.
+- **No-show**: quando alguém reserva, não paga e não aparece, o horário fica vago e a arena deixa de faturar.
+
+O ArenaPro centraliza reservas, turmas, presença e cobranças em um único sistema.
+
+## Como os requisitos foram levantados
+
+Não houve um cliente real. Os requisitos partem de **premissas documentadas**, definidas a partir do que conheço de arenas de areia, de conversas informais com jogadores e da análise de apps de reserva que já existem.
+
+Em [`docs/requisitos.md`](docs/requisitos.md) estão as perguntas que eu faria a um dono de arena, a premissa adotada para cada uma, os requisitos funcionais e não funcionais, as regras de negócio e as decisões de escopo.
+
+## Stack
+
+| Camada | Tecnologia | Motivo |
+| --- | --- | --- |
+| Linguagem | TypeScript | Tipagem estática pega erros antes de rodar e documenta o formato dos dados. |
+| Servidor HTTP | Node.js 24 + Express 5 | Ecossistema maduro; o Express 5 repassa erros de funções `async` para o middleware de erros sem `try/catch` em cada rota. |
+| Banco de dados | PostgreSQL 17 | Banco relacional robusto, adequado para dados com relacionamentos e restrições (ex.: nome de quadra único). |
+| ORM | Prisma 7 (`@prisma/adapter-pg`) | Schema declarativo, migrations versionadas e client tipado gerado a partir do schema. |
+| Validação | Zod | Valida body, params e query na entrada da API e gera mensagens de erro por campo. |
+| Autenticação | JWT (`jsonwebtoken`) + `bcryptjs` | Token sem estado com o papel do usuário; senhas guardadas apenas como hash bcrypt (RNF01). |
+| Testes | Jest + Supertest + `@swc/jest` | Testes de integração das rotas HTTP contra um banco real; o `@swc/jest` compila o TypeScript rapidamente. |
+| Infraestrutura | Docker + Docker Compose | Sobe o PostgreSQL (e a API) com um comando, igual em qualquer máquina (RNF03). |
+| CI | GitHub Actions | A cada push e pull request na `main`, roda migrations, checagem de tipos e testes. |
+
+## O que já está pronto (semana 1)
+
+- **API em TypeScript** com Express 5, organizada em camadas por módulo (`routes` → `controller` → `service`).
+- **Docker Compose** com PostgreSQL 17 e a API (imagem em duas etapas: build e execução).
+- **Prisma 7** com migrations, tabelas `usuarios` e `quadras` e seed com dados fictícios.
+- **CRUD de quadras** com validação Zod e desativação por soft delete.
+- **Autenticação JWT** com cadastro, login, rota `/auth/me` e controle de acesso por papel (ADMIN, PROFESSOR, ALUNO).
+- **49 testes de integração** (Jest + Supertest) rodando contra um banco PostgreSQL de teste separado.
+- **CI no GitHub Actions**: instala dependências, gera o Prisma Client, aplica migrations, roda o `tsc` e os testes.
+
+## Destaques técnicos
+
+**Soft delete de quadras.** O `DELETE /quadras/:id` não apaga o registro: marca `ativa = false`. A listagem mostra só as ativas, a menos que se peça `?incluirInativas=true`. Assim o histórico é preservado para quando existirem reservas ligadas à quadra.
+
+**Erros padronizados.** Toda resposta de erro tem o mesmo formato, tratado em um único middleware:
+
+```json
+{
+  "erro": {
+    "codigo": "VALIDACAO",
+    "mensagem": "Dados inválidos",
+    "detalhes": [{ "campo": "nome", "mensagem": "..." }]
+  }
+}
+```
+
+Erro de validação do Zod ou JSON malformado → 400; erros de regra de negócio (`AppError`) → o status definido no service; violação de campo único no banco (Prisma `P2002`) → 409; rota inexistente → 404; qualquer outro erro → 500, sem expor detalhes internos ao cliente.
+
+**Trava de segurança dos testes.** Os testes limpam as tabelas antes de cada caso, então o `tests/setup.ts` se recusa a rodar se o `DATABASE_URL` não apontar para o banco `arenapro_test`. O CI tem um passo que roda os testes de propósito com o banco errado e só passa se a trava bloquear.
+
+**Proteções do login e do token:**
+
+- **Erro genérico:** e-mail inexistente e senha errada devolvem a mesma mensagem ("E-mail ou senha inválidos"), e um hash falso é comparado quando o e-mail não existe, para igualar o tempo de resposta. Assim não dá para descobrir quais e-mails estão cadastrados.
+- **Algoritmo `none` bloqueado:** o algoritmo do JWT é fixo (HS256) tanto na geração quanto na verificação, então um token forjado sem assinatura é rejeitado.
+- **Segredo forte obrigatório:** a API não sobe sem `JWT_SECRET` ou com um segredo de menos de 32 caracteres.
+- **Cadastro sempre como ALUNO:** enviar o campo `papel` no cadastro retorna 400. ADMIN e PROFESSOR vêm do seed por enquanto.
+- **Senha nunca sai da API:** o hash da senha não aparece em nenhuma resposta. O e-mail é salvo em minúsculas.
+
+## Como rodar localmente
+
+### Pré-requisitos
+
+- [Node.js 24](https://nodejs.org/)
+- [Docker](https://www.docker.com/) com Docker Compose
+
+### Passo a passo
+
+```bash
+# 1. Clonar o repositório
+git clone https://github.com/LUCASbrms/arenapro.git
+cd arenapro
+
+# 2. Subir o PostgreSQL (porta 5433 no host)
+docker compose up -d db
+
+# 3. Instalar as dependências da API
+cd api
+npm install
+
+# 4. Criar o .env a partir do exemplo
+cp .env.example .env
+```
+
+No `.env`, troque o `JWT_SECRET` por um valor longo e aleatório (mínimo 32 caracteres). Para gerar um:
+
+```bash
+node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"
+```
+
+```bash
+# 5. Gerar o Prisma Client
+npm run db:generate
+
+# 6. Aplicar as migrations no banco
+npm run db:migrate
+
+# 7. Popular o banco com dados fictícios
+npm run db:seed
+
+# 8. Subir a API em modo desenvolvimento (http://localhost:3333)
+npm run dev
+```
+
+Para conferir: `curl http://localhost:3333/health` deve responder `{"status":"ok"}`.
+
+### Usuários de demonstração (seed)
+
+Dados fictícios. A senha de todos é `senha123`.
+
+| Papel | E-mail |
+| --- | --- |
+| ADMIN | `admin@arenapro.dev` |
+| PROFESSOR | `professor@arenapro.dev` |
+| ALUNO | `aluno@arenapro.dev` |
+
+O seed também cria três quadras: Quadra 1, Quadra 2 e Quadra 3.
+
+Exemplo de login:
+
+```bash
+curl -X POST http://localhost:3333/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"email":"admin@arenapro.dev","senha":"senha123"}'
+```
+
+A resposta traz `{ token, usuario }`. Use o token nas rotas protegidas com o header `Authorization: Bearer <token>`.
+
+## Como rodar os testes
+
+Os testes usam um banco separado, `arenapro_test`, no mesmo container do PostgreSQL.
+
+```bash
+# Na pasta api/, com o container do banco rodando
+
+# 1. Criar o .env.test a partir do exemplo
+cp .env.test.example .env.test
+
+# 2. Aplicar as migrations no banco de teste (repita após cada migration nova).
+#    Se o banco arenapro_test ainda não existir, o Prisma cria ele nesse passo.
+npm run test:db
+
+# 3. Rodar os testes
+npm test
+
+# Checagem de tipos (opcional)
+npm run typecheck
+```
+
+## Rotas da API
+
+| Método | Rota | Acesso | Descrição |
+| --- | --- | --- | --- |
+| GET | `/health` | Público | Verifica se a API está no ar. |
+| POST | `/auth/cadastro` | Público | Cria uma conta (sempre com papel ALUNO). |
+| POST | `/auth/login` | Público | Autentica e devolve `{ token, usuario }`. |
+| GET | `/auth/me` | Qualquer usuário autenticado | Retorna os dados do usuário do token. |
+| GET | `/quadras` | Público | Lista as quadras ativas (`?incluirInativas=true` inclui as desativadas). |
+| GET | `/quadras/:id` | Público | Busca uma quadra pelo id. |
+| POST | `/quadras` | ADMIN | Cria uma quadra. |
+| PATCH | `/quadras/:id` | ADMIN | Edita uma quadra. |
+| DELETE | `/quadras/:id` | ADMIN | Desativa uma quadra (soft delete: `ativa = false`). |
+
+Sem token válido → 401. Com token de um papel sem permissão → 403.
+
+## Roadmap
+
+- [x] **Semana 1:** API base, Docker, Prisma, CRUD de quadras, autenticação JWT com papéis, testes e CI.
+- [ ] **Semana 2:** reservas e cobrança
+  - Reservas de quadra sem conflito de horário (uma quadra não pode ter duas reservas no mesmo horário).
+  - Cancelamento e no-show com reembolso.
+  - Planos (avulso, mensal e pacote) e pagamentos simulados.
+- [ ] **Semana 3:** aulas e IA
+  - Turmas por modalidade e chamada feita pelo professor.
+  - Consumo de créditos do plano a cada aula.
+  - IA que interpreta pedidos de reserva escritos em linguagem natural e escreve o resumo semanal para o dono da arena, sempre com fallback (o sistema continua funcionando se a IA falhar).
+- [ ] **Semana 4:** frontend e deploy
+  - Frontend.
+  - Dashboard de ocupação das quadras.
+  - Deploy.
+
+## Fora do escopo do MVP
+
+- **Aviso de cancelamento por clima:** as quadras são cobertas e as aulas não são canceladas por chuva, então essa funcionalidade foi retirada do MVP (ver [`docs/requisitos.md`](docs/requisitos.md#6-decisões-de-escopo)).
+- **Pagamento real:** os pagamentos do sistema são simulados; não há integração com meio de pagamento.
