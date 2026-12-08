@@ -13,8 +13,13 @@ import { gateway, GATEWAY_ATUAL } from "./gateway";
 
 // Service dos pagamentos simulados.
 
+// Decimal vira texto com 2 casas ("100.00"). valorReembolsado é null até um cancelamento.
 function pagamentoParaResposta(pagamento: Pagamento) {
-  return { ...pagamento, valor: pagamento.valor.toFixed(2) };
+  return {
+    ...pagamento,
+    valor: pagamento.valor.toFixed(2),
+    valorReembolsado: pagamento.valorReembolsado?.toFixed(2) ?? null,
+  };
 }
 
 // Paga uma reserva PENDENTE do próprio cliente. Se o gateway aprovar:

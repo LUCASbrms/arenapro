@@ -11,7 +11,12 @@ export type ResultadoCobranca =
   | { aprovado: true; transacaoId: string }
   | { aprovado: false; transacaoId: string | null; motivo: string };
 
+export type DadosEstorno = {
+  transacaoId: string; // a cobrança que será devolvida
+  valor: string; // quanto devolver ("50.00" no reembolso parcial); nunca mais que o cobrado
+};
+
 export interface GatewayPagamento {
   cobrar(dados: DadosCobranca): Promise<ResultadoCobranca>;
-  estornar(transacaoId: string): Promise<void>;
+  estornar(dados: DadosEstorno): Promise<void>;
 }

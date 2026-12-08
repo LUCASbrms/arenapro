@@ -6,6 +6,7 @@ import type { Prisma, Reserva, StatusReserva } from "../../generated/prisma/clie
 import type { UsuarioToken } from "../../lib/jwt";
 import { gateway } from "../pagamentos/gateway";
 import type { CriarReservaDTO } from "./reservas.schemas";
+import { calcularReembolso, type Reembolso } from "./reembolso";
 
 // Service das reservas: regras de negócio + Prisma, sem Express.
 
@@ -155,13 +156,17 @@ export async function listarPorQuadraEDia(quadraId: number, dia: string) {
   });
 }
 
-// Cancela uma reserva PENDENTE ou CONFIRMADA. Se estava CONFIRMADA (paga), estorna o
-// pagamento (premissa temporária: estorno integral).
+// Cancela uma reserva PENDENTE ou CONFIRMADA. Se estava CONFIRMADA (paga), devolve
+// parte do valor conforme a antecedência (ver reembolso.ts):
+//   100% -> pagamento ESTORNADO
+//   50%  -> pagamento ESTORNADO_PARCIAL
+//   0%   -> pagamento continua PAGO (o dinheiro ficou com a arena), sem chamar o gateway
+// Em todos os casos grava valorReembolsado (inclusive 0.00) para deixar registrado.
 // Tudo sob a trava da linha: sem ela, um pagamento confirmado "no meio" do cancelamento
-// deixaria uma reserva CANCELADA com o pagamento ainda PAGO (dinheiro sem estorno).
+// deixaria uma reserva CANCELADA com o pagamento ainda PAGO sem passar pela regra.
 export async function cancelar(id: number, usuario: UsuarioToken) {
   const resultado = await prisma.$transaction(
-    async (tx): Promise<ResultadoTransacao<Reserva>> => {
+    async (tx): Promise<ResultadoTransacao<{ reserva: Reserva; reembolso: Reembolso | null }>> => {
       const reserva = await travarReserva(tx, id);
       if (!reserva) {
         throw new AppError(404, "RESERVA_NAO_ENCONTRADA", `Reserva ${id} não encontrada`);
@@ -189,24 +194,42 @@ export async function cancelar(id: number, usuario: UsuarioToken) {
         );
       }
 
+      // PENDENTE não foi paga: cancela sem reembolso (reembolso: null na resposta).
+      let reembolso: Reembolso | null = null;
       if (reserva.status === "CONFIRMADA") {
         const pago = await tx.pagamento.findFirst({ where: { reservaId: id, status: "PAGO" } });
         if (pago) {
-          // Se o gateway falhar, o erro desfaz a transação inteira: a reserva continua
-          // CONFIRMADA e o pagamento PAGO (nada fica pela metade).
-          if (pago.transacaoId) await gateway.estornar(pago.transacaoId);
-          await tx.pagamento.update({
-            where: { id: pago.id },
-            data: { status: "ESTORNADO", estornadoEm: agora },
-          });
+          // O "agora" foi lido depois da trava: vale o momento em que o cancelamento
+          // foi processado. O cálculo usa o valor PAGO, não o da reserva.
+          reembolso = calcularReembolso(pago.valor, reserva.inicio, agora);
+          if (reembolso.percentual > 0) {
+            // Se o gateway falhar, o erro desfaz a transação inteira: a reserva continua
+            // CONFIRMADA e o pagamento PAGO (nada fica pela metade).
+            if (pago.transacaoId) {
+              await gateway.estornar({ transacaoId: pago.transacaoId, valor: reembolso.valor });
+            }
+            await tx.pagamento.update({
+              where: { id: pago.id },
+              data: {
+                status: reembolso.percentual === 100 ? "ESTORNADO" : "ESTORNADO_PARCIAL",
+                estornadoEm: agora,
+                valorReembolsado: reembolso.valor,
+              },
+            });
+          } else {
+            // 0%: nada a devolver, o pagamento continua PAGO. Grava 0.00 para registrar
+            // que o cancelamento passou pela regra e caiu na faixa sem reembolso.
+            await tx.pagamento.update({ where: { id: pago.id }, data: { valorReembolsado: reembolso.valor } });
+          }
         }
       }
 
       const cancelada = await tx.reserva.update({ where: { id }, data: { status: "CANCELADA" } });
-      return { ok: true, valor: cancelada };
+      return { ok: true, valor: { reserva: cancelada, reembolso } };
     },
   );
 
   if (!resultado.ok) throw resultado.erro;
-  return paraResposta(resultado.valor);
+  // Mesmo formato da reserva de antes + o campo "reembolso" (só acrescenta).
+  return { ...paraResposta(resultado.valor.reserva), reembolso: resultado.valor.reembolso };
 }

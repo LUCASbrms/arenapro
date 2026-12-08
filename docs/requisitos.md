@@ -67,7 +67,17 @@ com jogadores e da análise de apps de reserva de quadra que já existem.
 - **Valor da reserva:** valor fictício fixo de R$ 100,00 por hora, igual para todas as quadras e horários (coerente com a premissa de que o preço não varia por horário). O valor é copiado para a reserva no momento em que ela é criada.
 - **Prazo de pagamento e expiração:** uma reserva PENDENTE que não for paga dentro do prazo passa para EXPIRADA e libera o horário. O prazo é o que vier antes: 30 minutos após a criação ou o início do jogo (uma reserva feita às 18:50 para as 19:00 vence às 19:00). Depois do prazo, o pagamento é recusado; o cliente precisa fazer uma nova reserva, porque o horário pode já ter sido reservado por outra pessoa.
 - **Quem paga:** só o próprio cliente paga a sua reserva. O pagamento é simulado (nenhum dinheiro real é movimentado) e o valor vem sempre da reserva.
-- **Cancelamento de reserva paga (TEMPORÁRIO):** por enquanto, cancelar uma reserva CONFIRMADA gera **estorno integral** automático, e o pagamento passa para ESTORNADO. Esta regra é provisória: a próxima tarefa vai trazer o **reembolso por faixa de antecedência** (quanto mais perto do jogo, menor o reembolso).
+- **Cancelamento de reserva paga (reembolso por faixa de antecedência):** ao cancelar uma reserva CONFIRMADA, o valor devolvido depende de quanto tempo falta para o início do jogo, medido no momento em que o cancelamento é processado. Os percentuais são fictícios.
+
+  | Antecedência | Reembolso | Pagamento fica |
+  |---|---|---|
+  | 24h ou mais (exatamente 24h já dá 100%) | 100% | ESTORNADO |
+  | De 2h até menos de 24h (exatamente 2h ainda dá 50%) | 50% | ESTORNADO_PARCIAL |
+  | Menos de 2h | 0%: a reserva é cancelada e libera o horário, mas sem reembolso | PAGO (o valor fica com a arena) |
+
+  - Depois que o jogo começa, a reserva não pode mais ser cancelada.
+  - Uma reserva PENDENTE (não paga) é cancelada sem reembolso, porque não há nada a devolver.
+  - O valor devolvido fica registrado no pagamento (inclusive R$ 0,00) e nunca passa do valor pago. Ele é calculado sem arredondar para cima: 50% de R$ 99,99 dá R$ 49,99.
 
 ## 5. Glossário
 - **No-show:** cliente que reservou e não compareceu. Se a reserva já foi paga,
