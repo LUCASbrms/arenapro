@@ -21,12 +21,13 @@ enum Modalidade {
 }
 
 model Usuario {
-  id        Int      @id @default(autoincrement())
+  id        Int       @id @default(autoincrement())
   nome      String
-  email     String   @unique
-  senhaHash String   @map("senha_hash")
-  papel     Papel    @default(ALUNO)
-  criadoEm  DateTime @default(now()) @map("criado_em")
+  email     String    @unique
+  senhaHash String    @map("senha_hash")
+  papel     Papel     @default(ALUNO)
+  criadoEm  DateTime  @default(now()) @map("criado_em")
+  reservas  Reserva[]
 
   @@map("usuarios")
 }
@@ -38,6 +39,44 @@ model Quadra {
   coberta     Boolean      @default(true)
   ativa       Boolean      @default(true)
   criadoEm    DateTime     @default(now()) @map("criado_em")
+  reservas    Reserva[]
 
   @@map("quadras")
+}
+
+// Ciclo de vida de uma reserva. Só CANCELADA e EXPIRADA liberam o horário
+// (ver a exclusion constraint "reservas_sem_sobreposicao" na migration).
+enum StatusReserva {
+  PENDENTE // criada, aguardando pagamento (RN05)
+  CONFIRMADA // paga
+  CANCELADA // cancelada pelo cliente ou pelo ADMIN
+  NO_SHOW // confirmada, mas o cliente não apareceu
+  REALIZADA // o jogo aconteceu
+  EXPIRADA // PENDENTE que não foi paga no prazo
+}
+
+enum OrigemReserva {
+  MANUAL // feita pelo app/site
+  IA // feita por um assistente de IA (futuro)
+}
+
+// A regra "sem horários sobrepostos na mesma quadra" NÃO está aqui: o Prisma não
+// suporta exclusion constraint. Ela foi escrita em SQL na migration das reservas.
+model Reserva {
+  id           Int           @id @default(autoincrement())
+  quadraId     Int           @map("quadra_id")
+  quadra       Quadra        @relation(fields: [quadraId], references: [id], onDelete: Restrict)
+  clienteId    Int           @map("cliente_id")
+  cliente      Usuario       @relation(fields: [clienteId], references: [id], onDelete: Restrict)
+  // timestamptz: guarda um instante absoluto (UTC), sem ambiguidade de fuso
+  inicio       DateTime      @db.Timestamptz(3)
+  fim          DateTime      @db.Timestamptz(3)
+  status       StatusReserva @default(PENDENTE)
+  valor        Decimal       @db.Decimal(10, 2)
+  origem       OrigemReserva @default(MANUAL)
+  criadoEm     DateTime      @default(now()) @map("criado_em")
+  atualizadoEm DateTime      @updatedAt @map("atualizado_em")
+
+  @@index([clienteId, inicio])
+  @@map("reservas")
 }

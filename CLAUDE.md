@@ -27,7 +27,10 @@ Sistema de gestão para arena de esportes de areia: reservas de quadra, turmas e
   - Config em `api/prisma.config.ts`; schema em `api/prisma/schema.prisma`.
   - Client gerado em `api/src/generated/prisma` (no .gitignore; rode `npm run db:generate`).
   - Instância única em `api/src/lib/prisma.ts`.
-- Tabelas: `usuarios` (papel ADMIN/PROFESSOR/ALUNO) e `quadras` (nome único, modalidades, coberta, ativa).
+- Tabelas: `usuarios` (papel ADMIN/PROFESSOR/ALUNO), `quadras` (nome único, modalidades, coberta, ativa) e `reservas` (quadra, cliente, `inicio`/`fim` em `timestamptz`, status PENDENTE/CONFIRMADA/CANCELADA/NO_SHOW/REALIZADA/EXPIRADA, `valor` Decimal, origem MANUAL/IA).
+- **Exclusion constraint** `reservas_sem_sobreposicao` (btree_gist + `tstzrange(inicio, fim, '[)')`, só para status fora de CANCELADA/EXPIRADA) e CHECK `reservas_fim_depois_do_inicio`: o Prisma não as suporta, então estão escritas à mão no SQL da migration `*_reservas`. Para mudar, crie a migration com `prisma migrate dev --create-only` e edite o SQL. O Prisma não tenta apagá-las (não há drift). A lista de status que liberam o horário em `reservas.service.ts` precisa bater com o `WHERE` da constraint.
+- Erros do Postgres que o Prisma 7 + adapter-pg não traduz chegam como `P2039`, com o SQLSTATE em `meta.driverAdapterError.cause.code`. Helper: `src/lib/erroBanco.ts` (`violouConstraint`). 23P01 em reservas → 409 `HORARIO_INDISPONIVEL`, traduzido no service.
+- Fuso: `src/lib/fuso.ts` (`America/Sao_Paulo` via `Intl`, sem dependência): `limitesDoDia` e `ehHoraCheia`. A API recebe datas ISO 8601 com fuso obrigatório e responde em UTC.
 - Seed: `api/prisma/seed.ts` (dados fictícios).
 - Organização em camadas por módulo: `src/modules/<modulo>/` com `*.routes.ts` → `*.controller.ts` (HTTP + validação Zod) → `*.service.ts` (regras + Prisma, sem Express) e `*.schemas.ts` (Zod).
 - Erros: `src/errors/AppError.ts` (erros esperados com status) e `src/middlewares/errorHandler.ts` (formato único `{ erro: { codigo, mensagem, detalhes? } }`; Zod/JSON inválido → 400, AppError → status dele, Prisma P2002 → 409, resto → 500). Express 5 repassa erros async sozinho: sem try/catch nos controllers.
@@ -35,12 +38,13 @@ Sistema de gestão para arena de esportes de areia: reservas de quadra, turmas e
   - `GET /health`
   - auth: `POST /auth/cadastro` (sempre cria ALUNO; mandar `papel` → 400), `POST /auth/login` (→ `{ token, usuario }`), `GET /auth/me` (exige token).
   - quadras: `GET /quadras` (`?incluirInativas=true`) e `GET /quadras/:id` públicas; `POST /quadras`, `PATCH /quadras/:id`, `DELETE /quadras/:id` (soft delete: `ativa = false`) só ADMIN.
+  - reservas (todas exigem token): `POST /reservas` (`{ quadraId, inicio }`; fim = início + 1h (RN02), hora cheia em Brasília (RN06), nasce PENDENTE (RN05), valor fictício R$ 100,00; passado/quadra inativa → 422, conflito → 409), `GET /reservas/minhas`, `GET /reservas?quadraId=&dia=AAAA-MM-DD` (dia de Brasília, só as que ocupam o horário, sem dados do cliente), `PATCH /reservas/:id/cancelar` (dono ou ADMIN; só PENDENTE/CONFIRMADA que ainda não começaram; `updateMany` com status no WHERE contra cancelamento duplo).
 - Autenticação (JWT):
   - `src/lib/jwt.ts`: HS256 fixo na geração e na verificação; payload `{ sub: id, papel }`; a API não sobe sem `JWT_SECRET` (mín. 32 caracteres).
   - `src/middlewares/autenticar.ts` (→ 401, preenche `req.usuario`) e `autorizar(...papeis)` (→ 403). Ordem nas rotas: `autenticar → autorizar → controller`. Tipo de `req.usuario` em `src/types/express.d.ts`.
   - Login com erro genérico ("E-mail ou senha inválidos") para e-mail inexistente e senha errada, com hash falso para igualar o tempo. A senha (`senhaHash`) nunca sai da API. E-mail salvo em minúsculas.
   - ADMIN e PROFESSOR só vêm do seed por enquanto (senha fictícia `senha123`). O papel fica no token: mudança de papel só vale após o token expirar.
-- Decisões adiadas: reativar quadra; nome único de quadra sem diferenciar maiúsculas; refresh token/logout; rate limit no login; rota para ADMIN criar professores.
+- Decisões adiadas: reativar quadra; nome único de quadra sem diferenciar maiúsculas; refresh token/logout; rate limit no login; rota para ADMIN criar professores; expirar reserva PENDENTE após 30 min sem pagamento (próxima tarefa, junto com pagamentos); ADMIN reservar em nome de cliente e agenda com dados do cliente; preço por quadra; prazo de cancelamento/reembolso; limite de antecedência.
 - Scripts: `dev`, `build`, `start`, `db:generate`, `db:migrate`, `db:seed`, `test`, `test:db`.
 - `.env` (fora do git; ver `.env.example`): `PORT`, `DATABASE_URL` (porta 5433), `JWT_SECRET`, `JWT_EXPIRES_IN`. O serviço `api` do docker-compose lê `api/.env` via `env_file`.
 - `npm audit`: 3 "high" vêm do `effect` (dependência do Prisma 7); `npm audit fix --force` rebaixaria para Prisma 6, então não rodar.
@@ -48,7 +52,7 @@ Sistema de gestão para arena de esportes de areia: reservas de quadra, turmas e
 ## Testes
 
 - Jest + Supertest + `@swc/jest` (não `ts-jest`, por causa do TypeScript 7), em `api/tests/`.
-- Integração com banco real separado `arenapro_test` (`.env.test`, ver `.env.test.example`). `tests/setup.ts` recusa rodar em outro banco e limpa as tabelas antes de cada teste. `tests/helpers/auth.ts` → `headerDoPapel(papel)` cria um usuário fictício e devolve o header `Authorization`.
+- Integração com banco real separado `arenapro_test` (`.env.test`, ver `.env.test.example`). `tests/setup.ts` recusa rodar em outro banco e limpa as tabelas antes de cada teste. `tests/helpers/auth.ts` → `usuarioDoPapel(papel)` cria um usuário fictício (e-mail único) e devolve `{ usuario, header }`; `headerDoPapel(papel)` devolve só o header `Authorization`. O setup apaga `reservas` antes de `quadras` e `usuarios` (FK).
 - `npm run test:db` aplica as migrations no banco de teste (rodar após cada migration nova); `npm test` roda os testes; `npm run typecheck` roda o `tsc --noEmit`.
 - Nos scripts, use o binário **`dotenv-cli`**, nunca `dotenv`: o pacote `dotenv` v18 também registra um binário `dotenv` com outra sintaxe, e qual deles vence depende da ordem de instalação (quebra no `npm ci` limpo). Sem o arquivo `.env.test`, o `dotenv-cli` usa as variáveis do ambiente.
 
