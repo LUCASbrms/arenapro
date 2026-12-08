@@ -16,6 +16,7 @@ com jogadores e da análise de apps de reserva de quadra que já existem.
   - **Premissa:** A arena funciona praticamente o dia todo, inclusive em feriados.
 - O que acontece quando o cliente cancela? E quando não aparece (no-show)?
   - **Premissa:** Não há informação precisa. Acredita-se que, nos jogos de beach tennis, os participantes confirmam a presença até um horário limite, o que permite avisar com antecedência quando alguém não vai comparecer.
+  - **Premissa (definida no desenvolvimento):** o cancelamento segue o reembolso por faixa de antecedência, e o no-show é marcado pelo ADMIN depois do jogo, sem reembolso (ver "Premissas registradas durante o desenvolvimento").
 
 ### Cobrança
 - Como o cliente paga: hora avulsa, mensalidade ou pacote de aulas?
@@ -78,6 +79,21 @@ com jogadores e da análise de apps de reserva de quadra que já existem.
   - Depois que o jogo começa, a reserva não pode mais ser cancelada.
   - Uma reserva PENDENTE (não paga) é cancelada sem reembolso, porque não há nada a devolver.
   - O valor devolvido fica registrado no pagamento (inclusive R$ 0,00) e nunca passa do valor pago. Ele é calculado sem arredondar para cima: 50% de R$ 99,99 dá R$ 49,99.
+- **No-show:** só o ADMIN marca uma reserva CONFIRMADA como NO_SHOW, e só depois que o jogo termina, por até 24h. A janela começa exatamente no fim do jogo e fecha exatamente 24h depois: no instante das 24h já não dá mais para marcar. Os prazos são fictícios. O no-show não gera reembolso: a reserva já estava paga, o pagamento continua PAGO e o valor fica com a arena.
+- **Reserva realizada:** uma reserva CONFIRMADA que chega a 24h depois do fim do jogo sem marcação de no-show passa para REALIZADA automaticamente. A regra vale na hora: se o ADMIN tentar marcar no-show depois do prazo, a reserva já é tratada como REALIZADA, mesmo que a rotina automática ainda não tenha passado.
+- **Relatório de no-shows:** o ADMIN vê a lista de clientes com pelo menos 1 no-show (nome, e-mail, quantidade e data do último), do maior número de no-shows para o menor. A senha nunca aparece.
+- **Ciclo de vida da reserva:**
+
+  | De | Para | Quando |
+  |---|---|---|
+  | PENDENTE | CONFIRMADA | o cliente paga dentro do prazo |
+  | PENDENTE | CANCELADA | o cliente ou o ADMIN cancela antes do início (sem reembolso) |
+  | PENDENTE | EXPIRADA | o prazo de pagamento passa |
+  | CONFIRMADA | CANCELADA | o cliente ou o ADMIN cancela antes do início (reembolso por faixa) |
+  | CONFIRMADA | NO_SHOW | o ADMIN marca, entre o fim do jogo e 24h depois |
+  | CONFIRMADA | REALIZADA | automaticamente, 24h depois do fim do jogo |
+
+  CANCELADA, EXPIRADA, NO_SHOW e REALIZADA são estados finais. Só CANCELADA e EXPIRADA liberam o horário.
 
 ## 5. Glossário
 - **No-show:** cliente que reservou e não compareceu. Se a reserva já foi paga,
@@ -86,3 +102,5 @@ com jogadores e da análise de apps de reserva de quadra que já existem.
 ## 6. Decisões de escopo
 - O aviso de cancelamento por clima foi retirado do MVP, porque as quadras são
   cobertas e as aulas não são canceladas por chuva.
+- Ficaram para depois: desfazer um no-show marcado por engano, penalidade para quem
+  acumula no-shows e a confirmação de presença antes do jogo (RN04).

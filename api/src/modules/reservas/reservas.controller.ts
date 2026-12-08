@@ -25,3 +25,9 @@ export async function cancelar(req: Request, res: Response) {
   const { id } = idParamSchema.parse(req.params);
   res.json(await reservasService.cancelar(id, req.usuario!));
 }
+
+// Só ADMIN (garantido pelo autorizar na rota).
+export async function marcarNoShow(req: Request, res: Response) {
+  const { id } = idParamSchema.parse(req.params);
+  res.json(await reservasService.marcarNoShow(id));
+}

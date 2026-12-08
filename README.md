@@ -189,7 +189,7 @@ Sem token válido → 401. Com token de um papel sem permissão → 403.
 - [ ] **Semana 2:** reservas e cobrança
   - [x] Reservas de quadra sem conflito de horário (uma quadra não pode ter duas reservas no mesmo horário).
   - [x] Cancelamento com reembolso por faixa de antecedência (100% / 50% / 0%).
-  - [ ] No-show.
+  - [x] No-show marcado pelo ADMIN (sem reembolso), reservas finalizadas automaticamente como realizadas e relatório de clientes com no-show.
   - [x] Pagamentos simulados de reservas e expiração automática das reservas não pagas em 30 minutos.
   - [ ] Planos (avulso, mensal e pacote).
 - [ ] **Semana 3:** aulas e IA

@@ -83,6 +83,7 @@ model Reserva {
 
   @@index([clienteId, inicio])
   @@index([status, expiraEm]) // usado pelo job de expiração
+  @@index([status, fim]) // usado pelo job que marca as CONFIRMADAS antigas como REALIZADA
   @@map("reservas")
 }
 

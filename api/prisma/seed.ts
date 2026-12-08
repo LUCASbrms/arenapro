@@ -80,9 +80,27 @@ async function main() {
         },
       },
     });
+
+    // NO_SHOW: ontem às 19h (Brasília) o aluno demo não apareceu. O pagamento continua
+    // PAGO (no-show não tem reembolso). Serve para o GET /relatorios/no-shows não começar vazio.
+    const ontemAs = (hora: number) => as(hora - 48);
+    await prisma.reserva.create({
+      data: {
+        quadraId: quadra1.id,
+        clienteId: aluno.id,
+        inicio: ontemAs(19),
+        fim: ontemAs(20),
+        valor: "100.00",
+        status: "NO_SHOW",
+        expiraEm: ontemAs(19),
+        pagamentos: {
+          create: { valor: "100.00", status: "PAGO", transacaoId: "sim_seed-2", pagoEm: ontemAs(12) },
+        },
+      },
+    });
   }
 
-  console.log("Seed concluído: 3 usuários, 3 quadras e reservas de exemplo.");
+  console.log("Seed concluído: 3 usuários, 3 quadras e reservas de exemplo (inclui 1 no-show).");
 }
 
 main()

@@ -7,6 +7,7 @@ import type { UsuarioToken } from "../../lib/jwt";
 import { gateway } from "../pagamentos/gateway";
 import type { CriarReservaDTO } from "./reservas.schemas";
 import { calcularReembolso, type Reembolso } from "./reembolso";
+import { limiteParaRealizar, situacaoNoShow } from "./finalizacao";
 
 // Service das reservas: regras de negócio + Prisma, sem Express.
 
@@ -47,6 +48,23 @@ export async function expirarReservasVencidas(agora = new Date(), filtro: { quad
   const { count } = await prisma.reserva.updateMany({
     where: { ...filtro, status: "PENDENTE", expiraEm: { lte: agora } },
     data: { status: "EXPIRADA" },
+  });
+  return count;
+}
+
+// ---------------------------------------------------------------------------
+// Finalização (REALIZADA)
+// ---------------------------------------------------------------------------
+
+// Marca como REALIZADA toda CONFIRMADA cujo fim passou há 24h ou mais (sem no-show
+// marcado nesse prazo). Mesmo padrão da expiração: um único UPDATE condicional,
+// idempotente. Se o ADMIN estiver marcando no-show na mesma reserva (linha travada),
+// o Postgres espera o commit e reavalia o WHERE: a reserva já NO_SHOW não é mais
+// CONFIRMADA e fica como está. Usado pelo job periódico.
+export async function realizarReservasEncerradas(agora = new Date()) {
+  const { count } = await prisma.reserva.updateMany({
+    where: { status: "CONFIRMADA", fim: { lte: limiteParaRealizar(agora) } },
+    data: { status: "REALIZADA" },
   });
   return count;
 }
@@ -232,4 +250,49 @@ export async function cancelar(id: number, usuario: UsuarioToken) {
   if (!resultado.ok) throw resultado.erro;
   // Mesmo formato da reserva de antes + o campo "reembolso" (só acrescenta).
   return { ...paraResposta(resultado.valor.reserva), reembolso: resultado.valor.reembolso };
+}
+
+// ADMIN marca que o cliente não apareceu (CONFIRMADA -> NO_SHOW).
+// Só dentro da janela [fim, fim + 24h) (ver finalizacao.ts). Sem reembolso: o pagamento
+// continua PAGO e o valor fica com a arena. A autorização (só ADMIN) fica na rota.
+// Sob a trava da linha, como pagar e cancelar: dois no-shows simultâneos ou o job de
+// REALIZADA rodando ao mesmo tempo esperam um ao outro e leem o estado já gravado.
+export async function marcarNoShow(id: number) {
+  const resultado = await prisma.$transaction(async (tx): Promise<ResultadoTransacao<Reserva>> => {
+    const reserva = await travarReserva(tx, id);
+    if (!reserva) {
+      throw new AppError(404, "RESERVA_NAO_ENCONTRADA", `Reserva ${id} não encontrada`);
+    }
+    if (reserva.status !== "CONFIRMADA") {
+      throw new AppError(
+        409,
+        "RESERVA_NAO_MARCAVEL_NO_SHOW",
+        `Só reservas CONFIRMADA podem ser marcadas como no-show (status atual: ${reserva.status})`,
+      );
+    }
+
+    const situacao = situacaoNoShow(reserva.fim, new Date());
+    if (situacao === "JOGO_NAO_TERMINOU") {
+      throw new AppError(409, "JOGO_NAO_TERMINOU", "Só é possível marcar no-show depois que o jogo terminar");
+    }
+    if (situacao === "PRAZO_ENCERRADO") {
+      // A regra vale na hora, sem depender do job: passou 24h do fim, então a reserva
+      // já é REALIZADA. Corrige o status e responde com erro (lançado após o commit).
+      await tx.reserva.update({ where: { id }, data: { status: "REALIZADA" } });
+      return {
+        ok: false,
+        erro: new AppError(
+          409,
+          "PRAZO_NO_SHOW_ENCERRADO",
+          "O prazo para marcar no-show (24h após o fim do jogo) acabou; a reserva foi considerada realizada",
+        ),
+      };
+    }
+
+    const marcada = await tx.reserva.update({ where: { id }, data: { status: "NO_SHOW" } });
+    return { ok: true, valor: marcada };
+  });
+
+  if (!resultado.ok) throw resultado.erro;
+  return paraResposta(resultado.valor);
 }
