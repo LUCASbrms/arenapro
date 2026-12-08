@@ -2,24 +2,82 @@ import { prisma } from "../../lib/prisma";
 import { AppError } from "../../errors/AppError";
 import { limitesDoDia } from "../../lib/fuso";
 import { SQLSTATE, violouConstraint } from "../../lib/erroBanco";
-import type { Reserva, StatusReserva } from "../../generated/prisma/client";
+import type { Prisma, Reserva, StatusReserva } from "../../generated/prisma/client";
 import type { UsuarioToken } from "../../lib/jwt";
+import { gateway } from "../pagamentos/gateway";
 import type { CriarReservaDTO } from "./reservas.schemas";
 
 // Service das reservas: regras de negócio + Prisma, sem Express.
 
 const UMA_HORA_EM_MS = 60 * 60 * 1000; // RN02: duração padrão de 1 hora
+const PRAZO_PAGAMENTO_EM_MS = 30 * 60 * 1000; // premissa: PENDENTE expira em 30 min sem pagamento
 const VALOR_RESERVA = "100.00"; // valor fictício; o preço não varia por horário (premissa)
 
 // Precisa bater com o WHERE da constraint "reservas_sem_sobreposicao" na migration.
 const STATUS_QUE_LIBERAM_HORARIO: StatusReserva[] = ["CANCELADA", "EXPIRADA"];
-const STATUS_CANCELAVEIS: StatusReserva[] = ["PENDENTE", "CONFIRMADA"];
 
 // valor é Decimal no banco. Na resposta vai como texto com 2 casas ("100.00"):
 // dinheiro em número (float) pode perder precisão (0.1 + 0.2 !== 0.3).
-function paraResposta<T extends Pick<Reserva, "valor">>(reserva: T) {
+export function paraResposta<T extends Pick<Reserva, "valor">>(reserva: T) {
   return { ...reserva, valor: reserva.valor.toFixed(2) };
 }
+
+// ---------------------------------------------------------------------------
+// Expiração
+// ---------------------------------------------------------------------------
+
+// Prazo para pagar: 30 min após a criação, mas nunca depois do início do jogo
+// (uma reserva feita às 18:50 para as 19:00 vence às 19:00, não às 19:20).
+export function calcularExpiracao(criadaEm: Date, inicio: Date) {
+  return new Date(Math.min(criadaEm.getTime() + PRAZO_PAGAMENTO_EM_MS, inicio.getTime()));
+}
+
+// A regra de "vencida" vale na hora, sem depender do job ter rodado.
+export function estaVencida(reserva: Pick<Reserva, "status" | "expiraEm">, agora = new Date()) {
+  return reserva.status === "PENDENTE" && reserva.expiraEm.getTime() <= agora.getTime();
+}
+
+// Marca como EXPIRADA toda PENDENTE cujo prazo passou. É um único UPDATE condicional:
+// idempotente (rodar duas vezes não estraga nada) e seguro contra o pagamento,
+// porque, se a linha estiver travada por um pagamento em andamento, o Postgres espera
+// o commit e reavalia o WHERE (a reserva já CONFIRMADA não é mais PENDENTE).
+// Usado pelo job periódico e antes de criar uma reserva (filtro por quadra).
+export async function expirarReservasVencidas(agora = new Date(), filtro: { quadraId?: number } = {}) {
+  const { count } = await prisma.reserva.updateMany({
+    where: { ...filtro, status: "PENDENTE", expiraEm: { lte: agora } },
+    data: { status: "EXPIRADA" },
+  });
+  return count;
+}
+
+// ---------------------------------------------------------------------------
+// Trava da linha (concorrência)
+// ---------------------------------------------------------------------------
+
+// SELECT ... FOR UPDATE: trava a linha da reserva até o fim da transação.
+// Outra transação que tente travar ou alterar a mesma reserva (pagar, cancelar,
+// o job de expiração) espera a primeira terminar e então lê o estado já atualizado.
+// O Prisma não tem FOR UPDATE na API normal, por isso o $queryRaw (com template
+// string: o id vira parâmetro, sem risco de SQL injection).
+export async function travarReserva(tx: Prisma.TransactionClient, id: number) {
+  await tx.$queryRaw`SELECT id FROM reservas WHERE id = ${id} FOR UPDATE`;
+  // Lida depois da trava, dentro da mesma transação: vem o estado mais recente.
+  return tx.reserva.findUnique({ where: { id } });
+}
+
+// Resultado de uma transação que precisa GRAVAR algo e mesmo assim responder com erro
+// (ex.: marcar EXPIRADA e devolver 409). Lançar o erro dentro da transação desfaria
+// a gravação (rollback); por isso a transação devolve o erro e quem chamou o lança
+// depois do commit.
+export type ResultadoTransacao<T> = { ok: true; valor: T } | { ok: false; erro: AppError };
+
+export function erroDeReservaExpirada() {
+  return new AppError(409, "RESERVA_EXPIRADA", "O prazo para pagar esta reserva acabou. Faça uma nova reserva.");
+}
+
+// ---------------------------------------------------------------------------
+// Casos de uso
+// ---------------------------------------------------------------------------
 
 export async function criar(clienteId: number, { quadraId, inicio }: CriarReservaDTO) {
   const quadra = await prisma.quadra.findUnique({ where: { id: quadraId } });
@@ -29,10 +87,15 @@ export async function criar(clienteId: number, { quadraId, inicio }: CriarReserv
   if (!quadra.ativa) {
     throw new AppError(422, "QUADRA_INATIVA", `A quadra ${quadra.nome} não está disponível para reservas`);
   }
-  if (inicio.getTime() <= Date.now()) {
+  const agora = new Date();
+  if (inicio.getTime() <= agora.getTime()) {
     throw new AppError(422, "HORARIO_NO_PASSADO", "Não é possível reservar um horário que já passou");
   }
   // RN03: a arena funciona todos os dias, inclusive feriados -> sem checagem de dia/horário.
+
+  // Uma PENDENTE vencida que o job ainda não marcou continuaria bloqueando o horário
+  // na exclusion constraint. Expira as desta quadra antes de tentar inserir.
+  await expirarReservasVencidas(agora, { quadraId });
 
   // Sem checar conflito antes: quem garante "sem sobreposição" é a exclusion
   // constraint do banco. Uma checagem aqui teria a mesma corrida (duas requisições
@@ -45,6 +108,7 @@ export async function criar(clienteId: number, { quadraId, inicio }: CriarReserv
         inicio,
         fim: new Date(inicio.getTime() + UMA_HORA_EM_MS),
         valor: VALOR_RESERVA,
+        expiraEm: calcularExpiracao(agora, inicio),
         // status (PENDENTE, RN05) e origem (MANUAL) usam o default do schema
       },
     });
@@ -79,6 +143,9 @@ export async function listarPorQuadraEDia(quadraId: number, dia: string) {
     where: {
       quadraId,
       status: { notIn: STATUS_QUE_LIBERAM_HORARIO },
+      // PENDENTE vencida já não ocupa o horário, mesmo que o job ainda não a tenha
+      // marcado como EXPIRADA. Filtra na consulta: um GET não escreve no banco.
+      NOT: { status: "PENDENTE", expiraEm: { lte: new Date() } },
       // Sobreposição com o dia: começa antes do fim do dia E termina depois do início.
       inicio: { lt: limites.fim },
       fim: { gt: limites.inicio },
@@ -88,31 +155,58 @@ export async function listarPorQuadraEDia(quadraId: number, dia: string) {
   });
 }
 
+// Cancela uma reserva PENDENTE ou CONFIRMADA. Se estava CONFIRMADA (paga), estorna o
+// pagamento (premissa temporária: estorno integral).
+// Tudo sob a trava da linha: sem ela, um pagamento confirmado "no meio" do cancelamento
+// deixaria uma reserva CANCELADA com o pagamento ainda PAGO (dinheiro sem estorno).
 export async function cancelar(id: number, usuario: UsuarioToken) {
-  const reserva = await prisma.reserva.findUnique({ where: { id } });
-  if (!reserva) {
-    throw new AppError(404, "RESERVA_NAO_ENCONTRADA", `Reserva ${id} não encontrada`);
-  }
-  if (reserva.clienteId !== usuario.id && usuario.papel !== "ADMIN") {
-    throw new AppError(403, "SEM_PERMISSAO", "Você só pode cancelar as suas reservas");
-  }
-  if (reserva.inicio.getTime() <= Date.now()) {
-    throw new AppError(409, "RESERVA_JA_INICIADA", "Não é possível cancelar uma reserva que já começou");
-  }
+  const resultado = await prisma.$transaction(
+    async (tx): Promise<ResultadoTransacao<Reserva>> => {
+      const reserva = await travarReserva(tx, id);
+      if (!reserva) {
+        throw new AppError(404, "RESERVA_NAO_ENCONTRADA", `Reserva ${id} não encontrada`);
+      }
+      if (reserva.clienteId !== usuario.id && usuario.papel !== "ADMIN") {
+        throw new AppError(403, "SEM_PERMISSAO", "Você só pode cancelar as suas reservas");
+      }
+      const agora = new Date();
+      if (reserva.inicio.getTime() <= agora.getTime()) {
+        throw new AppError(409, "RESERVA_JA_INICIADA", "Não é possível cancelar uma reserva que já começou");
+      }
+      if (estaVencida(reserva, agora)) {
+        // Corrige o status (o job ainda não tinha passado) e responde como expirada.
+        await tx.reserva.update({ where: { id }, data: { status: "EXPIRADA" } });
+        return {
+          ok: false,
+          erro: new AppError(409, "RESERVA_EXPIRADA", "Esta reserva expirou por falta de pagamento"),
+        };
+      }
+      if (reserva.status !== "PENDENTE" && reserva.status !== "CONFIRMADA") {
+        throw new AppError(
+          409,
+          "RESERVA_NAO_CANCELAVEL",
+          `Só reservas PENDENTE ou CONFIRMADA podem ser canceladas (status atual: ${reserva.status})`,
+        );
+      }
 
-  // updateMany com o status no WHERE: a checagem e a mudança acontecem num único
-  // UPDATE no banco. Se dois cancelamentos chegarem juntos, só um altera a linha.
-  const { count } = await prisma.reserva.updateMany({
-    where: { id, status: { in: STATUS_CANCELAVEIS } },
-    data: { status: "CANCELADA" },
-  });
-  if (count === 0) {
-    throw new AppError(
-      409,
-      "RESERVA_NAO_CANCELAVEL",
-      `Só reservas PENDENTE ou CONFIRMADA podem ser canceladas (status atual: ${reserva.status})`,
-    );
-  }
+      if (reserva.status === "CONFIRMADA") {
+        const pago = await tx.pagamento.findFirst({ where: { reservaId: id, status: "PAGO" } });
+        if (pago) {
+          // Se o gateway falhar, o erro desfaz a transação inteira: a reserva continua
+          // CONFIRMADA e o pagamento PAGO (nada fica pela metade).
+          if (pago.transacaoId) await gateway.estornar(pago.transacaoId);
+          await tx.pagamento.update({
+            where: { id: pago.id },
+            data: { status: "ESTORNADO", estornadoEm: agora },
+          });
+        }
+      }
 
-  return paraResposta(await prisma.reserva.findUniqueOrThrow({ where: { id } }));
+      const cancelada = await tx.reserva.update({ where: { id }, data: { status: "CANCELADA" } });
+      return { ok: true, valor: cancelada };
+    },
+  );
+
+  if (!resultado.ok) throw resultado.erro;
+  return paraResposta(resultado.valor);
 }

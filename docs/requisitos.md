@@ -65,7 +65,9 @@ com jogadores e da análise de apps de reserva de quadra que já existem.
 
 ### Premissas registradas durante o desenvolvimento
 - **Valor da reserva:** valor fictício fixo de R$ 100,00 por hora, igual para todas as quadras e horários (coerente com a premissa de que o preço não varia por horário). O valor é copiado para a reserva no momento em que ela é criada.
-- **Expiração da reserva PENDENTE (próxima tarefa):** uma reserva PENDENTE que não for paga em 30 minutos passa para EXPIRADA e libera o horário. Até isso ser implementado, uma reserva PENDENTE ocupa o horário indefinidamente.
+- **Prazo de pagamento e expiração:** uma reserva PENDENTE que não for paga dentro do prazo passa para EXPIRADA e libera o horário. O prazo é o que vier antes: 30 minutos após a criação ou o início do jogo (uma reserva feita às 18:50 para as 19:00 vence às 19:00). Depois do prazo, o pagamento é recusado; o cliente precisa fazer uma nova reserva, porque o horário pode já ter sido reservado por outra pessoa.
+- **Quem paga:** só o próprio cliente paga a sua reserva. O pagamento é simulado (nenhum dinheiro real é movimentado) e o valor vem sempre da reserva.
+- **Cancelamento de reserva paga (TEMPORÁRIO):** por enquanto, cancelar uma reserva CONFIRMADA gera **estorno integral** automático, e o pagamento passa para ESTORNADO. Esta regra é provisória: a próxima tarefa vai trazer o **reembolso por faixa de antecedência** (quanto mais perto do jogo, menor o reembolso).
 
 ## 5. Glossário
 - **No-show:** cliente que reservou e não compareceu. Se a reserva já foi paga,

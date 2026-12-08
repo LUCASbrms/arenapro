@@ -15,15 +15,23 @@ function criarQuadra(nome = "Quadra Teste", ativa = true) {
 }
 
 // Insere direto no banco, sem passar pela API (para montar cenários).
+// expiraEm padrão = início do jogo (prazo de pagamento ainda aberto para datas futuras).
 function inserirReserva(dados: {
   quadraId: number;
   clienteId: number;
   inicio: string;
   fim: string;
   status?: "PENDENTE" | "CONFIRMADA" | "CANCELADA" | "REALIZADA";
+  expiraEm?: string;
 }) {
   return prisma.reserva.create({
-    data: { ...dados, inicio: new Date(dados.inicio), fim: new Date(dados.fim), valor: "100.00" },
+    data: {
+      ...dados,
+      inicio: new Date(dados.inicio),
+      fim: new Date(dados.fim),
+      expiraEm: new Date(dados.expiraEm ?? dados.inicio),
+      valor: "100.00",
+    },
   });
 }
 

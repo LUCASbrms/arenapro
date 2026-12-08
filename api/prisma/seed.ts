@@ -2,6 +2,7 @@ import "dotenv/config";
 import bcrypt from "bcryptjs";
 import { prisma } from "../src/lib/prisma";
 import { FUSO_ARENA, limitesDoDia } from "../src/lib/fuso";
+import { calcularExpiracao } from "../src/modules/reservas/reservas.service";
 
 const UMA_HORA = 60 * 60 * 1000;
 
@@ -50,18 +51,34 @@ async function main() {
     const meiaNoiteDeAmanha = limitesDoDia(hoje).fim;
     const as = (hora: number) => new Date(meiaNoiteDeAmanha.getTime() + hora * UMA_HORA);
 
-    await prisma.reserva.createMany({
-      data: [
-        { quadraId: quadra1.id, clienteId: aluno.id, inicio: as(19), fim: as(20), valor: "100.00" },
-        {
-          quadraId: quadra2.id,
-          clienteId: aluno.id,
-          inicio: as(20),
-          fim: as(21),
-          valor: "100.00",
-          status: "CONFIRMADA",
+    const agora = new Date();
+
+    // PENDENTE: tem 30 min para ser paga (depois o job a marca como EXPIRADA).
+    await prisma.reserva.create({
+      data: {
+        quadraId: quadra1.id,
+        clienteId: aluno.id,
+        inicio: as(19),
+        fim: as(20),
+        valor: "100.00",
+        expiraEm: calcularExpiracao(agora, as(19)),
+      },
+    });
+
+    // CONFIRMADA: já paga, então tem um Pagamento PAGO (gateway simulado).
+    await prisma.reserva.create({
+      data: {
+        quadraId: quadra2.id,
+        clienteId: aluno.id,
+        inicio: as(20),
+        fim: as(21),
+        valor: "100.00",
+        status: "CONFIRMADA",
+        expiraEm: calcularExpiracao(agora, as(20)),
+        pagamentos: {
+          create: { valor: "100.00", status: "PAGO", transacaoId: "sim_seed-1", pagoEm: agora },
         },
-      ],
+      },
     });
   }
 
