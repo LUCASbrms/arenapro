@@ -2,6 +2,7 @@ import express from "express";
 import { authRoutes } from "./modules/auth/auth.routes";
 import { quadrasRoutes } from "./modules/quadras/quadras.routes";
 import { reservasRoutes } from "./modules/reservas/reservas.routes";
+import { pagamentosRoutes } from "./modules/pagamentos/pagamentos.routes";
 import { errorHandler, rotaNaoEncontrada } from "./middlewares/errorHandler";
 
 const app = express();
@@ -15,6 +16,7 @@ app.get("/health", (_req, res) => {
 app.use("/auth", authRoutes);
 app.use("/quadras", quadrasRoutes);
 app.use("/reservas", reservasRoutes);
+app.use("/pagamentos", pagamentosRoutes);
 
 // A ordem importa: estes dois vêm depois de todas as rotas.
 app.use(rotaNaoEncontrada);

@@ -8,8 +8,10 @@ if (!process.env.DATABASE_URL?.includes("arenapro_test")) {
 }
 
 // Cada teste começa com as tabelas vazias, sem depender dos outros.
-// Ordem: reservas primeiro, porque elas apontam (FK) para quadras e usuários.
+// Ordem: dos "filhos" para os "pais" por causa das FKs
+// (pagamentos -> reservas -> quadras e usuários).
 beforeEach(async () => {
+  await prisma.pagamento.deleteMany();
   await prisma.reserva.deleteMany();
   await prisma.quadra.deleteMany();
   await prisma.usuario.deleteMany();

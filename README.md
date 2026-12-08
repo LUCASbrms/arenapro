@@ -187,9 +187,10 @@ Sem token válido → 401. Com token de um papel sem permissão → 403.
 
 - [x] **Semana 1:** API base, Docker, Prisma, CRUD de quadras, autenticação JWT com papéis, testes e CI.
 - [ ] **Semana 2:** reservas e cobrança
-  - Reservas de quadra sem conflito de horário (uma quadra não pode ter duas reservas no mesmo horário).
-  - Cancelamento e no-show com reembolso.
-  - Planos (avulso, mensal e pacote) e pagamentos simulados.
+  - [x] Reservas de quadra sem conflito de horário (uma quadra não pode ter duas reservas no mesmo horário).
+  - [ ] Cancelamento e no-show com reembolso por faixa de antecedência.
+  - [x] Pagamentos simulados de reservas e expiração automática das reservas não pagas em 30 minutos.
+  - [ ] Planos (avulso, mensal e pacote).
 - [ ] **Semana 3:** aulas e IA
   - Turmas por modalidade e chamada feita pelo professor.
   - Consumo de créditos do plano a cada aula.

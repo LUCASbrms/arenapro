@@ -74,9 +74,44 @@ model Reserva {
   status       StatusReserva @default(PENDENTE)
   valor        Decimal       @db.Decimal(10, 2)
   origem       OrigemReserva @default(MANUAL)
+  // Prazo para pagar: o que vier antes entre (criação + 30 min) e o início do jogo.
+  // PENDENTE com expiraEm no passado já é tratada como vencida, mesmo antes do job rodar.
+  expiraEm     DateTime      @map("expira_em") @db.Timestamptz(3)
   criadoEm     DateTime      @default(now()) @map("criado_em")
   atualizadoEm DateTime      @updatedAt @map("atualizado_em")
+  pagamentos   Pagamento[]
 
   @@index([clienteId, inicio])
+  @@index([status, expiraEm]) // usado pelo job de expiração
   @@map("reservas")
+}
+
+enum StatusPagamento {
+  PENDENTE // aguardando o gateway (fluxo assíncrono de um gateway real; futuro)
+  PAGO // aprovado pelo gateway
+  CANCELADO // recusado pelo gateway
+  ESTORNADO // devolvido ao cliente (ex.: reserva confirmada que foi cancelada)
+}
+
+enum GatewayPagamento {
+  SIMULADO
+}
+
+// Uma reserva pode ter vários pagamentos (histórico de tentativas), mas no máximo
+// um PAGO: índice único parcial escrito à mão na migration (o Prisma não suporta).
+model Pagamento {
+  id           Int              @id @default(autoincrement())
+  reservaId    Int              @map("reserva_id")
+  reserva      Reserva          @relation(fields: [reservaId], references: [id], onDelete: Restrict)
+  valor        Decimal          @db.Decimal(10, 2)
+  status       StatusPagamento
+  gateway      GatewayPagamento @default(SIMULADO)
+  transacaoId  String?          @unique @map("transacao_id") // id devolvido pelo gateway
+  pagoEm       DateTime?        @map("pago_em") @db.Timestamptz(3)
+  estornadoEm  DateTime?        @map("estornado_em") @db.Timestamptz(3)
+  criadoEm     DateTime         @default(now()) @map("criado_em")
+  atualizadoEm DateTime         @updatedAt @map("atualizado_em")
+
+  @@index([reservaId])
+  @@map("pagamentos")
 }
