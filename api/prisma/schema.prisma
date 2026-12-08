@@ -88,9 +88,10 @@ model Reserva {
 
 enum StatusPagamento {
   PENDENTE // aguardando o gateway (fluxo assíncrono de um gateway real; futuro)
-  PAGO // aprovado pelo gateway
+  PAGO // aprovado pelo gateway (continua PAGO se a reserva foi cancelada com 0% de reembolso)
   CANCELADO // recusado pelo gateway
-  ESTORNADO // devolvido ao cliente (ex.: reserva confirmada que foi cancelada)
+  ESTORNADO // devolvido integralmente (cancelamento com 100% de reembolso)
+  ESTORNADO_PARCIAL // devolvido em parte (cancelamento com 50% de reembolso)
 }
 
 enum GatewayPagamento {
@@ -100,17 +101,21 @@ enum GatewayPagamento {
 // Uma reserva pode ter vários pagamentos (histórico de tentativas), mas no máximo
 // um PAGO: índice único parcial escrito à mão na migration (o Prisma não suporta).
 model Pagamento {
-  id           Int              @id @default(autoincrement())
-  reservaId    Int              @map("reserva_id")
-  reserva      Reserva          @relation(fields: [reservaId], references: [id], onDelete: Restrict)
-  valor        Decimal          @db.Decimal(10, 2)
-  status       StatusPagamento
-  gateway      GatewayPagamento @default(SIMULADO)
-  transacaoId  String?          @unique @map("transacao_id") // id devolvido pelo gateway
-  pagoEm       DateTime?        @map("pago_em") @db.Timestamptz(3)
-  estornadoEm  DateTime?        @map("estornado_em") @db.Timestamptz(3)
-  criadoEm     DateTime         @default(now()) @map("criado_em")
-  atualizadoEm DateTime         @updatedAt @map("atualizado_em")
+  id               Int              @id @default(autoincrement())
+  reservaId        Int              @map("reserva_id")
+  reserva          Reserva          @relation(fields: [reservaId], references: [id], onDelete: Restrict)
+  valor            Decimal          @db.Decimal(10, 2)
+  status           StatusPagamento
+  gateway          GatewayPagamento @default(SIMULADO)
+  transacaoId      String?          @unique @map("transacao_id") // id devolvido pelo gateway
+  pagoEm           DateTime?        @map("pago_em") @db.Timestamptz(3)
+  estornadoEm      DateTime?        @map("estornado_em") @db.Timestamptz(3)
+  // Quanto foi devolvido ao cancelar a reserva. null = nunca passou por cancelamento;
+  // 0.00 = cancelada na faixa de 0% (o dinheiro ficou com a arena).
+  // O CHECK "pagamentos_reembolso_valido" (escrito à mão na migration) garante 0 <= x <= valor.
+  valorReembolsado Decimal?         @map("valor_reembolsado") @db.Decimal(10, 2)
+  criadoEm         DateTime         @default(now()) @map("criado_em")
+  atualizadoEm     DateTime         @updatedAt @map("atualizado_em")
 
   @@index([reservaId])
   @@map("pagamentos")

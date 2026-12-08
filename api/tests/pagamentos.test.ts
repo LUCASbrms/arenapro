@@ -25,15 +25,19 @@ afterEach(() => {
 });
 
 // Reserva criada direto no banco (cenário), por padrão PENDENTE e dentro do prazo.
-function criarReserva(dados: { status?: "PENDENTE" | "CONFIRMADA" | "CANCELADA" | "EXPIRADA"; expiraEm?: Date } = {}) {
+// "inicio" opcional: os testes de reembolso precisam de um início relativo a agora.
+function criarReserva(
+  dados: { status?: "PENDENTE" | "CONFIRMADA" | "CANCELADA" | "EXPIRADA"; expiraEm?: Date; inicio?: Date } = {},
+) {
+  const inicio = dados.inicio ?? new Date(INICIO);
   return prisma.reserva.create({
     data: {
       quadraId: quadra.id,
       clienteId: aluno.usuario.id,
-      inicio: new Date(INICIO),
-      fim: new Date(FIM),
+      inicio,
+      fim: dados.inicio ? new Date(inicio.getTime() + 60 * 60 * 1000) : new Date(FIM),
       valor: "100.00",
-      expiraEm: dados.expiraEm ?? new Date(INICIO),
+      expiraEm: dados.expiraEm ?? inicio,
       status: dados.status ?? "PENDENTE",
     },
   });
@@ -61,6 +65,7 @@ describe("POST /pagamentos", () => {
       valor: "100.00", // valor da reserva
       status: "PAGO",
       gateway: "SIMULADO",
+      valorReembolsado: null, // só muda ao cancelar a reserva
     });
     expect(res.body.pagamento.transacaoId).toMatch(/^sim_/);
     expect(res.body.pagamento.pagoEm).toEqual(expect.any(String));
@@ -194,40 +199,112 @@ describe("POST /pagamentos", () => {
   });
 });
 
-describe("cancelar reserva paga (estorno integral, premissa temporária)", () => {
-  it("cancelar uma CONFIRMADA estorna o pagamento", async () => {
-    const reserva = await criarReserva();
+describe("cancelar reserva paga (reembolso por faixa de antecedência)", () => {
+  // Início relativo a agora. Os limites exatos (24h, 2h) estão em reembolso.test.ts;
+  // aqui as folgas são grandes para o tempo do próprio teste não mudar a faixa.
+  const daquiA = (horas: number) => new Date(Date.now() + horas * 60 * 60 * 1000);
+
+  async function reservaPaga(inicio: Date) {
+    const reserva = await criarReserva({ inicio });
     await pagar(reserva.id);
+    return reserva;
+  }
+
+  function cancelar(reservaId: number) {
+    return request(app).patch(`/reservas/${reservaId}/cancelar`).set(aluno.header);
+  }
+
+  it("24h ou mais antes: reembolso de 100% e pagamento ESTORNADO", async () => {
+    const reserva = await reservaPaga(daquiA(48));
     const estornar = jest.spyOn(gateway, "estornar");
 
-    const res = await request(app).patch(`/reservas/${reserva.id}/cancelar`).set(aluno.header);
+    const res = await cancelar(reserva.id);
 
     expect(res.status).toBe(200);
-    expect(estornar).toHaveBeenCalledTimes(1);
+    expect(res.body.status).toBe("CANCELADA");
+    expect(res.body.reembolso).toEqual({ percentual: 100, valor: "100.00" });
+    expect(estornar).toHaveBeenCalledWith({ transacaoId: expect.stringMatching(/^sim_/), valor: "100.00" });
     const pagamento = await prisma.pagamento.findFirstOrThrow({ where: { reservaId: reserva.id } });
     expect(pagamento.status).toBe("ESTORNADO");
+    expect(pagamento.valorReembolsado?.toFixed(2)).toBe("100.00");
     expect(pagamento.estornadoEm).toEqual(expect.any(Date));
   });
 
-  it("se o estorno falhar, nada muda: reserva CONFIRMADA e pagamento PAGO", async () => {
-    const reserva = await criarReserva();
-    await pagar(reserva.id);
+  it("entre 2h e 24h antes: reembolso de 50% e pagamento ESTORNADO_PARCIAL", async () => {
+    const reserva = await reservaPaga(daquiA(5));
+    const estornar = jest.spyOn(gateway, "estornar");
+
+    const res = await cancelar(reserva.id);
+
+    expect(res.status).toBe(200);
+    expect(res.body.reembolso).toEqual({ percentual: 50, valor: "50.00" });
+    expect(estornar).toHaveBeenCalledWith({ transacaoId: expect.stringMatching(/^sim_/), valor: "50.00" });
+    const pagamento = await prisma.pagamento.findFirstOrThrow({ where: { reservaId: reserva.id } });
+    expect(pagamento.status).toBe("ESTORNADO_PARCIAL");
+    expect(pagamento.valorReembolsado?.toFixed(2)).toBe("50.00");
+    expect(pagamento.estornadoEm).toEqual(expect.any(Date));
+  });
+
+  it("menos de 2h antes: cancela sem reembolso, pagamento continua PAGO e o gateway não é chamado", async () => {
+    const reserva = await reservaPaga(daquiA(0.5));
+    const estornar = jest.spyOn(gateway, "estornar");
+
+    const res = await cancelar(reserva.id);
+
+    expect(res.status).toBe(200);
+    expect(res.body.status).toBe("CANCELADA");
+    expect(res.body.reembolso).toEqual({ percentual: 0, valor: "0.00" });
+    expect(estornar).not.toHaveBeenCalled();
+    const pagamento = await prisma.pagamento.findFirstOrThrow({ where: { reservaId: reserva.id } });
+    expect(pagamento.status).toBe("PAGO");
+    expect(pagamento.valorReembolsado?.toFixed(2)).toBe("0.00");
+    expect(pagamento.estornadoEm).toBeNull();
+  });
+
+  it("cancelada sem reembolso libera o horário e não pode ser paga de novo", async () => {
+    const reserva = await reservaPaga(daquiA(0.5));
+    await cancelar(reserva.id);
+
+    const outra = await criarReserva({ inicio: reserva.inicio });
+    expect(outra.status).toBe("PENDENTE");
+    const res = await pagar(reserva.id);
+    expect(res.status).toBe(409);
+  });
+
+  it("se o estorno parcial falhar, nada muda: reserva CONFIRMADA e pagamento PAGO", async () => {
+    const reserva = await reservaPaga(daquiA(5));
     jest.spyOn(console, "error").mockImplementation(() => {});
     jest.spyOn(gateway, "estornar").mockRejectedValueOnce(new Error("gateway fora do ar"));
 
-    const res = await request(app).patch(`/reservas/${reserva.id}/cancelar`).set(aluno.header);
+    const res = await cancelar(reserva.id);
 
     expect(res.status).toBe(500);
     expect(await estadoNoBanco(reserva.id)).toEqual({ status: "CONFIRMADA", pagamentos: ["PAGO"] });
+    const pagamento = await prisma.pagamento.findFirstOrThrow({ where: { reservaId: reserva.id } });
+    expect(pagamento.valorReembolsado).toBeNull();
   });
 
-  it("cancelar uma PENDENTE não chama o estorno", async () => {
+  it("cancelar uma PENDENTE não chama o estorno e responde reembolso: null", async () => {
     const reserva = await criarReserva();
     const estornar = jest.spyOn(gateway, "estornar");
 
-    await request(app).patch(`/reservas/${reserva.id}/cancelar`).set(aluno.header);
+    const res = await cancelar(reserva.id);
 
+    expect(res.status).toBe(200);
+    expect(res.body.reembolso).toBeNull();
     expect(estornar).not.toHaveBeenCalled();
+  });
+
+  it("o banco recusa reembolso maior que o valor pago (CHECK)", async () => {
+    const reserva = await reservaPaga(daquiA(48));
+    const pagamento = await prisma.pagamento.findFirstOrThrow({ where: { reservaId: reserva.id } });
+
+    await expect(
+      prisma.pagamento.update({ where: { id: pagamento.id }, data: { valorReembolsado: "100.01" } }),
+    ).rejects.toThrow("pagamentos_reembolso_valido");
+    await expect(
+      prisma.pagamento.update({ where: { id: pagamento.id }, data: { valorReembolsado: "-1.00" } }),
+    ).rejects.toThrow("pagamentos_reembolso_valido");
   });
 });
 
