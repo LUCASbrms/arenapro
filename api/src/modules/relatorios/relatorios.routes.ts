@@ -1,0 +1,13 @@
+import { Router } from "express";
+import * as relatoriosController from "./relatorios.controller";
+import { autenticar } from "../../middlewares/autenticar";
+import { autorizar } from "../../middlewares/autorizar";
+
+// Rotas de relatórios (prefixo "/relatorios" no app.ts). Todas só para ADMIN:
+// autenticar (401) -> autorizar (403) valem para o router inteiro.
+// Lugar previsto também para o RF05 (clientes com pagamentos em atraso).
+export const relatoriosRoutes = Router();
+
+relatoriosRoutes.use(autenticar, autorizar("ADMIN"));
+
+relatoriosRoutes.get("/no-shows", relatoriosController.noShows);
