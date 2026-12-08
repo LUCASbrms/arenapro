@@ -1,0 +1,35 @@
+import { z } from "zod";
+import { ehHoraCheia } from "../../lib/fuso";
+
+// Schemas Zod das reservas.
+
+// POST /reservas
+// strictObject: o cliente só informa quadra e início. fim (RN02: sempre 1h),
+// status (RN05: nasce PENDENTE), valor e origem são decididos pela API;
+// mandar qualquer um deles -> 400.
+export const criarReservaSchema = z.strictObject({
+  quadraId: z
+    .number({ error: "quadraId deve ser um número" })
+    .int("quadraId deve ser um número inteiro")
+    .positive("quadraId deve ser positivo"),
+  // ISO 8601 com fuso obrigatório ("2026-12-10T19:00:00-03:00" ou "...Z").
+  // Sem fuso, "19:00" seria ambíguo (19h de onde?), então é rejeitado.
+  inicio: z.iso
+    .datetime({
+      offset: true,
+      error: "inicio deve ser data e hora ISO 8601 com fuso (ex.: 2026-12-10T19:00:00-03:00)",
+    })
+    .transform((texto) => new Date(texto))
+    .refine(ehHoraCheia, "inicio deve ser em hora cheia no horário de Brasília (ex.: 19:00)"),
+});
+
+// GET /reservas?quadraId=1&dia=2026-12-10  (query string chega como texto)
+export const listarPorQuadraEDiaQuerySchema = z.object({
+  quadraId: z.coerce
+    .number({ error: "quadraId deve ser um número" })
+    .int("quadraId deve ser um número inteiro")
+    .positive("quadraId deve ser positivo"),
+  dia: z.iso.date({ error: "dia deve estar no formato AAAA-MM-DD" }),
+});
+
+export type CriarReservaDTO = z.infer<typeof criarReservaSchema>;

@@ -61,6 +61,11 @@ com jogadores e da análise de apps de reserva de quadra que já existem.
 - RN03 – A arena funciona todos os dias, inclusive em feriados.
 - RN04 – O cliente deve confirmar a presença até um horário limite antes do jogo.
 - RN05 – A reserva só é confirmada após o pagamento.
+- RN06 – A reserva sempre começa em hora cheia (ex.: 19:00, nunca 19:30), no horário de Brasília (America/Sao_Paulo). Evita buracos de 30 minutos na grade de horários.
+
+### Premissas registradas durante o desenvolvimento
+- **Valor da reserva:** valor fictício fixo de R$ 100,00 por hora, igual para todas as quadras e horários (coerente com a premissa de que o preço não varia por horário). O valor é copiado para a reserva no momento em que ela é criada.
+- **Expiração da reserva PENDENTE (próxima tarefa):** uma reserva PENDENTE que não for paga em 30 minutos passa para EXPIRADA e libera o horário. Até isso ser implementado, uma reserva PENDENTE ocupa o horário indefinidamente.
 
 ## 5. Glossário
 - **No-show:** cliente que reservou e não compareceu. Se a reserva já foi paga,
