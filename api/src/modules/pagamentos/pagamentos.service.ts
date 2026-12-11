@@ -14,7 +14,8 @@ import { gateway, GATEWAY_ATUAL } from "./gateway";
 // Service dos pagamentos simulados.
 
 // Decimal vira texto com 2 casas ("100.00"). valorReembolsado é null até um cancelamento.
-function pagamentoParaResposta(pagamento: Pagamento) {
+// Exportada: os pagamentos de plano (assinaturas.service) usam o mesmo formato.
+export function pagamentoParaResposta(pagamento: Pagamento) {
   return {
     ...pagamento,
     valor: pagamento.valor.toFixed(2),

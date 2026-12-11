@@ -3,6 +3,8 @@ import bcrypt from "bcryptjs";
 import { prisma } from "../src/lib/prisma";
 import { FUSO_ARENA, limitesDoDia } from "../src/lib/fuso";
 import { calcularExpiracao } from "../src/modules/reservas/reservas.service";
+import { fimDoPeriodo, inicioDoPeriodo } from "../src/modules/assinaturas/vigencia";
+import { vencimentoDoPeriodo } from "../src/modules/assinaturas/inadimplencia";
 
 const UMA_HORA = 60 * 60 * 1000;
 
@@ -14,6 +16,7 @@ async function main() {
     { nome: "Admin Demo", email: "admin@arenapro.dev", papel: "ADMIN" as const },
     { nome: "Professor Demo", email: "professor@arenapro.dev", papel: "PROFESSOR" as const },
     { nome: "Aluno Demo", email: "aluno@arenapro.dev", papel: "ALUNO" as const },
+    { nome: "Aluna Inadimplente Demo", email: "inadimplente@arenapro.dev", papel: "ALUNO" as const },
   ];
 
   for (const u of usuarios) {
@@ -100,7 +103,76 @@ async function main() {
     });
   }
 
-  console.log("Seed concluído: 3 usuários, 3 quadras e reservas de exemplo (inclui 1 no-show).");
+  // Planos de aula. O catálogo já vem da migration; aqui só as assinaturas de exemplo.
+  // Só cria se o aluno ainda não tiver assinaturas (o índice único permite 1 ATIVA por aluno).
+  const mensal1x = await prisma.plano.findUniqueOrThrow({ where: { codigo: "MENSAL_1X" } });
+  const mensal2x = await prisma.plano.findUniqueOrThrow({ where: { codigo: "MENSAL_2X" } });
+  const inadimplente = await prisma.usuario.findUniqueOrThrow({ where: { email: "inadimplente@arenapro.dev" } });
+
+  // Aluno demo: MENSAL_1X contratado agora, 1º mês pago (em dia).
+  if ((await prisma.assinatura.count({ where: { alunoId: aluno.id } })) === 0) {
+    const agora = new Date();
+    await prisma.assinatura.create({
+      data: {
+        alunoId: aluno.id,
+        planoId: mensal1x.id,
+        valor: mensal1x.valor,
+        aulasPorPeriodo: mensal1x.aulas,
+        inicio: agora,
+        periodos: {
+          create: {
+            numero: 1,
+            inicio: agora,
+            fim: fimDoPeriodo(agora, 1),
+            aulasIncluidas: mensal1x.aulas,
+            valor: mensal1x.valor,
+            status: "PAGO",
+            venceEm: vencimentoDoPeriodo(agora),
+            pagamentos: {
+              create: { valor: mensal1x.valor, status: "PAGO", transacaoId: "sim_seed-3", pagoEm: agora },
+            },
+          },
+        },
+      },
+    });
+  }
+
+  // Aluna inadimplente: MENSAL_2X contratado há 40 dias. O 1º mês foi pago; o 2º começou há
+  // uns 10 dias, passou dos 5 de tolerância e está em aberto. Aparece no GET /relatorios/inadimplentes.
+  if ((await prisma.assinatura.count({ where: { alunoId: inadimplente.id } })) === 0) {
+    const contratadaEm = new Date(Date.now() - 40 * 24 * UMA_HORA);
+    await prisma.assinatura.create({
+      data: {
+        alunoId: inadimplente.id,
+        planoId: mensal2x.id,
+        valor: mensal2x.valor,
+        aulasPorPeriodo: mensal2x.aulas,
+        inicio: contratadaEm,
+        periodos: {
+          create: [1, 2].map((numero) => {
+            const inicio = inicioDoPeriodo(contratadaEm, numero);
+            return {
+              numero,
+              inicio,
+              fim: fimDoPeriodo(contratadaEm, numero),
+              aulasIncluidas: mensal2x.aulas,
+              valor: mensal2x.valor,
+              status: numero === 1 ? ("PAGO" as const) : ("PENDENTE" as const),
+              venceEm: vencimentoDoPeriodo(inicio),
+              pagamentos:
+                numero === 1
+                  ? { create: { valor: mensal2x.valor, status: "PAGO" as const, transacaoId: "sim_seed-4", pagoEm: inicio } }
+                  : undefined,
+            };
+          }),
+        },
+      },
+    });
+  }
+
+  console.log(
+    "Seed concluído: 4 usuários, 3 quadras, reservas de exemplo (inclui 1 no-show) e 2 planos mensais (1 inadimplente).",
+  );
 }
 
 main()

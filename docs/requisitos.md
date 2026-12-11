@@ -19,7 +19,7 @@ que defini a partir do que conheço de arenas de areia.
 
 ### Cobrança
 - Como o cliente paga: hora avulsa, mensalidade ou pacote de aulas?
-  - **Premissa:** As aulas são cobradas por mensalidade, e os jogos são cobrados por horário reservado.
+  - **Premissa:** As aulas são cobradas por plano (aula avulsa, mensalidade ou pacote de aulas), e os jogos são cobrados por horário reservado. Os planos não se aplicam à reserva de quadra.
 - O preço muda por horário (ex.: noite mais cara)?
   - **Premissa:** Acredita-se que o preço não varia conforme o horário.
 - Como o dono sabe quem está devendo?
@@ -31,7 +31,7 @@ que defini a partir do que conheço de arenas de areia.
 - Como é feita a chamada hoje?
   - **Premissa:** A chamada é feita por mensagem no WhatsApp.
 - Como funciona o pacote de aulas (quantas aulas, validade)?
-  - **Premissa:** Acredita-se que o plano seja de 1 aula por semana, com mensalidade de valor fictício R$ 120,00.
+  - **Premissa:** Acredita-se que o plano mais comum seja o de 1 aula por semana, com mensalidade de valor fictício R$ 120,00. Além dele, há a aula avulsa, o mensal de 2 aulas por semana e o pacote de 10 aulas (ver "Planos de aula" em "Premissas registradas durante o desenvolvimento").
 
 ### Clima
 - O que acontece com as aulas e reservas quando chove?
@@ -49,6 +49,7 @@ que defini a partir do que conheço de arenas de areia.
 - RF03 – O sistema deve permitir que o professor registre a presença dos alunos de uma turma.
 - RF04 – O sistema deve permitir cadastrar turmas por modalidade (beach tennis, vôlei, futevôlei, funcional e beach tennis kids).
 - RF05 – O sistema deve exibir a lista de clientes com pagamentos em atraso.
+- RF06 – O sistema deve permitir que o aluno contrate e pague um plano de aulas e acompanhe o saldo de créditos e a validade.
 
 ## 3. Requisitos não funcionais (RNF)
 - RNF01 – As senhas devem ser armazenadas criptografadas (bcrypt).
@@ -62,6 +63,8 @@ que defini a partir do que conheço de arenas de areia.
 - RN04 – O cliente deve confirmar a presença até um horário limite antes do jogo.
 - RN05 – A reserva só é confirmada após o pagamento.
 - RN06 – A reserva sempre começa em hora cheia (ex.: 19:00, nunca 19:30), no horário de Brasília (America/Sao_Paulo). Evita buracos de 30 minutos na grade de horários.
+- RN07 – Cada aluno pode ter no máximo 1 plano de aulas ativo.
+- RN08 – Os créditos de aula não acumulam: os que não forem usados vencem junto com o período do plano.
 
 ### Premissas registradas durante o desenvolvimento
 - **Valor da reserva:** valor fictício fixo de R$ 100,00 por hora, igual para todas as quadras e horários (coerente com a premissa de que o preço não varia por horário). O valor é copiado para a reserva no momento em que ela é criada.
@@ -94,7 +97,39 @@ que defini a partir do que conheço de arenas de areia.
 
   CANCELADA, EXPIRADA, NO_SHOW e REALIZADA são estados finais. Só CANCELADA e EXPIRADA liberam o horário.
 
+#### Planos de aula
+- **Catálogo (valores fictícios):**
+
+  | Plano | Aulas | Validade | Valor |
+  |---|---|---|---|
+  | Aula avulsa (AVULSO) | 1 | 30 dias | R$ 40,00 |
+  | Mensal 1x por semana (MENSAL_1X) | 4 por mês | renova todo mês | R$ 120,00 por mês |
+  | Mensal 2x por semana (MENSAL_2X) | 8 por mês | renova todo mês | R$ 200,00 por mês |
+  | Pacote de 10 aulas (PACOTE_10) | 10 | 60 dias | R$ 350,00 |
+
+- **Créditos de aula:** cada plano dá créditos de aula. Nesta etapa o sistema guarda só o saldo e a validade; o consumo de um crédito a cada aula vem junto com as turmas e a chamada.
+- **Créditos não acumulam (RN08):** os créditos pertencem ao período do plano (a validade do pacote ou o mês do mensal) e vencem com ele. A sobra de um mês não passa para o seguinte.
+- **Quem contrata:** o próprio aluno, que escolhe o plano e paga na hora pelo pagamento simulado. Se o pagamento for recusado, nada é contratado. O valor vem sempre do catálogo, e o contrato guarda o valor da contratação: se o preço do catálogo mudar, quem já contratou continua pagando o mesmo.
+- **1 plano ativo por aluno (RN07):** para trocar de plano, o aluno espera o plano atual terminar. Duas contratações feitas ao mesmo tempo resultam em um único plano.
+- **Validade do avulso e do pacote:** conta em dias corridos a partir do momento da contratação. Uma aula avulsa contratada em 10/12 às 14:00 vale até 09/01 às 14:00; exatamente às 14:00 de 09/01 já venceu.
+- **Mês do plano mensal:** vai do momento da contratação até o mesmo dia e hora do mês seguinte, no horário de Brasília. Quando o mês seguinte não tem aquele dia, vale o último dia do mês, sem perder o dia original: um plano contratado em 31/01 renova em 28/02 (29/02 em ano bissexto), 31/03, 30/04 e assim por diante.
+- **Renovação e pagamento do mensal:** o mensal renova sozinho todo mês e o novo mês já começa com os créditos. O aluno paga cada mês pelo sistema (não há cobrança automática no cartão). Quando há mais de um mês em aberto, o pagamento quita sempre o mais antigo.
+- **Inadimplência:** cada mês vence 5 dias (tolerância fictícia) depois de começar. A partir desse instante, sem pagamento, o aluno fica inadimplente. Não há bloqueio automático: o aluno inadimplente continua com os créditos do mês. O ADMIN vê a lista de inadimplentes (RF05) com o nome, o e-mail, o plano, quantos meses estão em aberto, o valor devido e desde quando está vencido, do atraso mais antigo para o mais recente.
+- **Cancelamento:** só o plano mensal pode ser cancelado, pelo aluno ou pelo ADMIN, e só com todos os meses pagos. O plano deixa de renovar e continua valendo até o fim do mês atual. Não há reembolso. A aula avulsa e o pacote não podem ser cancelados: eles terminam quando a validade acaba.
+- **Ciclo de vida do plano do aluno (assinatura):**
+
+  | De | Para | Quando |
+  |---|---|---|
+  | (nada) | ATIVA | o aluno contrata e o pagamento é aprovado |
+  | ATIVA | ENCERRADA | avulso ou pacote: a validade acaba |
+  | ATIVA | ATIVA, sem renovação | o aluno ou o ADMIN cancela um mensal em dia |
+  | ATIVA, sem renovação | ENCERRADA | o mês em que o cancelamento foi feito termina |
+
+  ENCERRADA é o estado final. "Inadimplente" não é um estado do plano: é uma situação calculada a partir dos meses vencidos e não pagos.
+
 ## 5. Glossário
+- **Crédito de aula:** direito a participar de uma aula, dado pelo plano. Vence junto com o período do plano.
+- **Inadimplente:** aluno com mensalidade do plano mensal vencida (mais de 5 dias depois do início do mês) e não paga.
 - **No-show:** cliente que reservou e não compareceu. Se a reserva já foi paga,
   o dono não tem prejuízo; se não foi paga, o horário fica vago e a arena deixa de faturar.
 
@@ -103,3 +138,6 @@ que defini a partir do que conheço de arenas de areia.
   cobertas e as aulas não são canceladas por chuva.
 - Ficaram para depois: desfazer um no-show marcado por engano, penalidade para quem
   acumula no-shows e a confirmação de presença antes do jogo (RN04).
+- Planos de aula, ficaram para depois: o consumo dos créditos (vem com as turmas e a chamada),
+  reembolso ao cancelar um plano, troca de plano no meio do período, cadastro e edição de planos
+  pelo ADMIN, cobrança automática no cartão a cada mês e bloqueio do aluno inadimplente.

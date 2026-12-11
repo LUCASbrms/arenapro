@@ -15,7 +15,7 @@ export function iniciarJobPeriodico(nome: string, tarefa: () => Promise<number>,
     rodando = true;
     try {
       const alteradas = await tarefa();
-      if (alteradas > 0) console.log(`[job ${nome}] ${alteradas} reserva(s) atualizada(s)`);
+      if (alteradas > 0) console.log(`[job ${nome}] ${alteradas} registro(s) atualizado(s)`);
     } catch (erro) {
       console.error(`[job ${nome}] falha:`, erro);
     } finally {
