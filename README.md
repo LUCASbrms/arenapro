@@ -133,8 +133,9 @@ Dados fictícios. A senha de todos é `senha123`.
 | ADMIN | `admin@arenapro.dev` |
 | PROFESSOR | `professor@arenapro.dev` |
 | ALUNO | `aluno@arenapro.dev` |
+| ALUNO | `inadimplente@arenapro.dev` |
 
-O seed também cria três quadras: Quadra 1, Quadra 2 e Quadra 3.
+O seed também cria três quadras (Quadra 1, Quadra 2 e Quadra 3) e dois planos mensais: o do `aluno@arenapro.dev` está em dia, e o do `inadimplente@arenapro.dev` tem um mês vencido, para o relatório de inadimplentes não começar vazio. O catálogo de planos vem da própria migration.
 
 Exemplo de login:
 
@@ -180,18 +181,31 @@ npm run typecheck
 | POST | `/quadras` | ADMIN | Cria uma quadra. |
 | PATCH | `/quadras/:id` | ADMIN | Edita uma quadra. |
 | DELETE | `/quadras/:id` | ADMIN | Desativa uma quadra (soft delete: `ativa = false`). |
+| POST | `/reservas` | Qualquer usuário autenticado | Reserva uma quadra por 1 hora (`{ quadraId, inicio }`, em hora cheia). Nasce PENDENTE e expira se não for paga em 30 minutos. |
+| GET | `/reservas/minhas` | Qualquer usuário autenticado | Lista as reservas do próprio usuário. |
+| GET | `/reservas?quadraId=&dia=AAAA-MM-DD` | Qualquer usuário autenticado | Agenda de uma quadra no dia (horário de Brasília), sem dados dos clientes. |
+| PATCH | `/reservas/:id/cancelar` | Dono da reserva ou ADMIN | Cancela antes do início, com reembolso por faixa de antecedência se já estava paga. |
+| PATCH | `/reservas/:id/no-show` | ADMIN | Marca que o cliente não apareceu (até 24h depois do fim do jogo, sem reembolso). |
+| POST | `/pagamentos` | Dono da reserva | Paga uma reserva PENDENTE (`{ reservaId }`) pelo gateway simulado e a confirma. |
+| GET | `/planos` | Público | Lista o catálogo de planos de aula. |
+| POST | `/assinaturas` | ALUNO | Contrata um plano (`{ planoId }`) e paga na hora. Só 1 plano ativo por aluno. |
+| GET | `/assinaturas/minhas` | ALUNO | Lista os planos do aluno, com saldo de créditos, validade e situação da mensalidade. |
+| POST | `/assinaturas/:id/pagar` | Dono do plano | Paga o mês em aberto mais antigo do plano mensal. |
+| PATCH | `/assinaturas/:id/cancelar` | Dono do plano ou ADMIN | Cancela um plano mensal em dia: deixa de renovar e vale até o fim do mês atual, sem reembolso. |
+| GET | `/relatorios/no-shows` | ADMIN | Clientes com pelo menos 1 no-show, do que mais faltou para o que menos faltou. |
+| GET | `/relatorios/inadimplentes` | ADMIN | Alunos com mensalidade vencida e não paga (RF05), do atraso mais antigo para o mais recente. |
 
 Sem token válido → 401. Com token de um papel sem permissão → 403.
 
 ## Roadmap
 
 - [x] **Semana 1:** API base, Docker, Prisma, CRUD de quadras, autenticação JWT com papéis, testes e CI.
-- [ ] **Semana 2:** reservas e cobrança
+- [x] **Semana 2:** reservas e cobrança
   - [x] Reservas de quadra sem conflito de horário (uma quadra não pode ter duas reservas no mesmo horário).
   - [x] Cancelamento com reembolso por faixa de antecedência (100% / 50% / 0%).
   - [x] No-show marcado pelo ADMIN (sem reembolso), reservas finalizadas automaticamente como realizadas e relatório de clientes com no-show.
   - [x] Pagamentos simulados de reservas e expiração automática das reservas não pagas em 30 minutos.
-  - [ ] Planos (avulso, mensal e pacote).
+  - [x] Planos de aula (avulso, mensal e pacote) com saldo de créditos e validade, renovação mensal e relatório de inadimplentes.
 - [ ] **Semana 3:** aulas e IA
   - Turmas por modalidade e chamada feita pelo professor.
   - Consumo de créditos do plano a cada aula.

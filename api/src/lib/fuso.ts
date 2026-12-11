@@ -19,7 +19,7 @@ const formatador = new Intl.DateTimeFormat("en-US", {
 });
 
 // O que um relógio em São Paulo mostra naquele instante.
-function relogioEmSaoPaulo(instante: Date) {
+export function relogioEmSaoPaulo(instante: Date) {
   const partes = Object.fromEntries(
     formatador.formatToParts(instante).map((p) => [p.type, Number(p.value)]),
   );
@@ -42,14 +42,26 @@ function deslocamentoEmMs(instante: Date) {
   return relogioComoUtc - instanteSemMs;
 }
 
-// Converte "meia-noite do dia X em São Paulo" para um instante (Date em UTC).
+// Converte "dia X às HH:MM:SS.mmm no relógio de São Paulo" para um instante (Date em UTC).
 // Date.UTC aceita dia 32, 0 etc. e ajusta o mês sozinho (útil para "dia seguinte").
-function meiaNoiteEmSaoPaulo(ano: number, mes: number, dia: number) {
-  const palpite = Date.UTC(ano, mes - 1, dia);
+export function instanteEmSaoPaulo(
+  ano: number,
+  mes: number,
+  dia: number,
+  hora = 0,
+  minuto = 0,
+  segundo = 0,
+  milissegundo = 0,
+) {
+  const palpite = Date.UTC(ano, mes - 1, dia, hora, minuto, segundo, milissegundo);
   // Primeira aproximação com o deslocamento do palpite; a segunda corrige
   // o caso raro de o deslocamento mudar entre o palpite e o resultado.
   const aproximado = palpite - deslocamentoEmMs(new Date(palpite));
   return new Date(palpite - deslocamentoEmMs(new Date(aproximado)));
+}
+
+function meiaNoiteEmSaoPaulo(ano: number, mes: number, dia: number) {
+  return instanteEmSaoPaulo(ano, mes, dia);
 }
 
 // "2026-12-10" -> intervalo [00:00 do dia 10, 00:00 do dia 11) no horário de Brasília.

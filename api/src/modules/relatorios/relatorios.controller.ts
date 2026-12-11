@@ -6,3 +6,7 @@ import * as relatoriosService from "./relatorios.service";
 export async function noShows(_req: Request, res: Response) {
   res.json(await relatoriosService.clientesComNoShow());
 }
+
+export async function inadimplentes(_req: Request, res: Response) {
+  res.json(await relatoriosService.clientesInadimplentes());
+}

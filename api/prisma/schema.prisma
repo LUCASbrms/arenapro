@@ -21,13 +21,14 @@ enum Modalidade {
 }
 
 model Usuario {
-  id        Int       @id @default(autoincrement())
-  nome      String
-  email     String    @unique
-  senhaHash String    @map("senha_hash")
-  papel     Papel     @default(ALUNO)
-  criadoEm  DateTime  @default(now()) @map("criado_em")
-  reservas  Reserva[]
+  id          Int          @id @default(autoincrement())
+  nome        String
+  email       String       @unique
+  senhaHash   String       @map("senha_hash")
+  papel       Papel        @default(ALUNO)
+  criadoEm    DateTime     @default(now()) @map("criado_em")
+  reservas    Reserva[]
+  assinaturas Assinatura[]
 
   @@map("usuarios")
 }
@@ -99,25 +100,126 @@ enum GatewayPagamento {
   SIMULADO
 }
 
-// Uma reserva pode ter vários pagamentos (histórico de tentativas), mas no máximo
-// um PAGO: índice único parcial escrito à mão na migration (o Prisma não suporta).
+// Um pagamento é de uma reserva OU de um período de assinatura (plano de aulas), nunca
+// dos dois nem de nenhum: CHECK "pagamentos_reserva_xor_periodo", escrito à mão na
+// migration *_planos. Assim todo o histórico financeiro fica numa tabela só.
+// Uma reserva (ou um período) pode ter vários pagamentos (histórico de tentativas), mas
+// no máximo um PAGO: índices únicos parciais escritos à mão (o Prisma não suporta o WHERE).
 model Pagamento {
-  id               Int              @id @default(autoincrement())
-  reservaId        Int              @map("reserva_id")
-  reserva          Reserva          @relation(fields: [reservaId], references: [id], onDelete: Restrict)
-  valor            Decimal          @db.Decimal(10, 2)
+  id               Int                @id @default(autoincrement())
+  reservaId        Int?               @map("reserva_id")
+  reserva          Reserva?           @relation(fields: [reservaId], references: [id], onDelete: Restrict)
+  periodoId        Int?               @map("periodo_id")
+  periodo          PeriodoAssinatura? @relation(fields: [periodoId], references: [id], onDelete: Restrict)
+  valor            Decimal            @db.Decimal(10, 2)
   status           StatusPagamento
-  gateway          GatewayPagamento @default(SIMULADO)
-  transacaoId      String?          @unique @map("transacao_id") // id devolvido pelo gateway
-  pagoEm           DateTime?        @map("pago_em") @db.Timestamptz(3)
-  estornadoEm      DateTime?        @map("estornado_em") @db.Timestamptz(3)
+  gateway          GatewayPagamento   @default(SIMULADO)
+  transacaoId      String?            @unique @map("transacao_id") // id devolvido pelo gateway
+  pagoEm           DateTime?          @map("pago_em") @db.Timestamptz(3)
+  estornadoEm      DateTime?          @map("estornado_em") @db.Timestamptz(3)
   // Quanto foi devolvido ao cancelar a reserva. null = nunca passou por cancelamento;
   // 0.00 = cancelada na faixa de 0% (o dinheiro ficou com a arena).
   // O CHECK "pagamentos_reembolso_valido" (escrito à mão na migration) garante 0 <= x <= valor.
-  valorReembolsado Decimal?         @map("valor_reembolsado") @db.Decimal(10, 2)
-  criadoEm         DateTime         @default(now()) @map("criado_em")
-  atualizadoEm     DateTime         @updatedAt @map("atualizado_em")
+  valorReembolsado Decimal?           @map("valor_reembolsado") @db.Decimal(10, 2)
+  criadoEm         DateTime           @default(now()) @map("criado_em")
+  atualizadoEm     DateTime           @updatedAt @map("atualizado_em")
 
   @@index([reservaId])
+  @@index([periodoId])
   @@map("pagamentos")
+}
+
+// ---------------------------------------------------------------------------
+// Planos de aula
+// ---------------------------------------------------------------------------
+
+enum CodigoPlano {
+  AVULSO
+  MENSAL_1X
+  MENSAL_2X
+  PACOTE_10
+}
+
+enum TipoPlano {
+  PACOTE // um único período com validade em dias (o avulso é um pacote de 1 aula)
+  MENSAL // um período por mês, renovado enquanto a assinatura não for cancelada
+}
+
+// Catálogo de planos. As linhas (valores fictícios) são inseridas pela própria migration
+// *_planos: são dados do sistema, não de exemplo. Os testes não apagam esta tabela.
+// CHECK "planos_validade_por_tipo" (à mão): PACOTE tem validadeDias > 0; MENSAL, null.
+model Plano {
+  id           Int          @id @default(autoincrement())
+  codigo       CodigoPlano  @unique
+  nome         String
+  tipo         TipoPlano
+  aulas        Int // créditos de aula por período
+  validadeDias Int?         @map("validade_dias")
+  valor        Decimal      @db.Decimal(10, 2)
+  ativo        Boolean      @default(true)
+  criadoEm     DateTime     @default(now()) @map("criado_em")
+  assinaturas  Assinatura[]
+
+  @@map("planos")
+}
+
+enum StatusAssinatura {
+  ATIVA // vigente (inclusive o mensal inadimplente e o mensal cancelado que ainda não terminou)
+  ENCERRADA // a validade acabou (pacote/avulso) ou o mensal cancelado chegou ao fim
+}
+
+// Contrato do aluno com um plano. Valor e aulas são copiados do catálogo na contratação:
+// se o catálogo mudar depois, o contrato não muda.
+// Só 1 ATIVA por aluno: índice único parcial "assinaturas_uma_ativa_por_aluno" (à mão).
+model Assinatura {
+  id              Int                 @id @default(autoincrement())
+  alunoId         Int                 @map("aluno_id")
+  aluno           Usuario             @relation(fields: [alunoId], references: [id], onDelete: Restrict)
+  planoId         Int                 @map("plano_id")
+  plano           Plano               @relation(fields: [planoId], references: [id], onDelete: Restrict)
+  status          StatusAssinatura    @default(ATIVA)
+  valor           Decimal             @db.Decimal(10, 2) // por período
+  aulasPorPeriodo Int                 @map("aulas_por_periodo")
+  // Instante da contratação. No mensal, é a âncora dos períodos (mesmo dia e hora de cada mês).
+  inicio          DateTime            @db.Timestamptz(3)
+  // Fim da assinatura. Pacote/avulso: fim da validade. Mensal: null enquanto renova;
+  // ao cancelar, recebe o fim do período atual. ATIVA com terminaEm <= agora já é tratada
+  // como encerrada na hora, mesmo antes do job gravar ENCERRADA.
+  terminaEm       DateTime?           @map("termina_em") @db.Timestamptz(3)
+  canceladaEm     DateTime?           @map("cancelada_em") @db.Timestamptz(3)
+  criadoEm        DateTime            @default(now()) @map("criado_em")
+  atualizadoEm    DateTime            @updatedAt @map("atualizado_em")
+  periodos        PeriodoAssinatura[]
+
+  @@index([alunoId])
+  @@index([status, terminaEm]) // usado pelo job que encerra as assinaturas vencidas
+  @@map("assinaturas")
+}
+
+enum StatusPeriodo {
+  PENDENTE // período do mensal que começou e ainda não foi pago (os créditos valem mesmo assim)
+  PAGO
+}
+
+// Um ciclo de créditos de aula: intervalo [inicio, fim). Os créditos pertencem ao período
+// e morrem com ele, por isso não acumulam. Pacote/avulso têm 1 período; o mensal, 1 por mês.
+// CHECKs à mão: "periodos_fim_depois_do_inicio" e "periodos_aulas_validas" (0 <= usadas <= incluídas).
+model PeriodoAssinatura {
+  id             Int           @id @default(autoincrement())
+  assinaturaId   Int           @map("assinatura_id")
+  assinatura     Assinatura    @relation(fields: [assinaturaId], references: [id], onDelete: Restrict)
+  numero         Int // 1, 2, 3...: o período n do mensal começa n - 1 meses depois da contratação
+  inicio         DateTime      @db.Timestamptz(3)
+  fim            DateTime      @db.Timestamptz(3)
+  aulasIncluidas Int           @map("aulas_incluidas")
+  aulasUsadas    Int           @default(0) @map("aulas_usadas") // consumo: semana 3 (turmas e chamada)
+  valor          Decimal       @db.Decimal(10, 2)
+  status         StatusPeriodo @default(PENDENTE)
+  venceEm        DateTime      @map("vence_em") @db.Timestamptz(3) // início + 5 dias de tolerância
+  criadoEm       DateTime      @default(now()) @map("criado_em")
+  atualizadoEm   DateTime      @updatedAt @map("atualizado_em")
+  pagamentos     Pagamento[]
+
+  @@unique([assinaturaId, numero]) // impede o job e o pagamento de criarem o mesmo mês duas vezes
+  @@map("periodos_assinatura")
 }
