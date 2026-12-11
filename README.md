@@ -21,7 +21,7 @@ O ArenaPro centraliza reservas, turmas, presença e cobranças em um único sist
 
 ## Como os requisitos foram levantados
 
-Não houve um cliente real. Os requisitos partem de **premissas documentadas**, definidas a partir do que conheço de arenas de areia, de conversas informais com jogadores e da análise de apps de reserva que já existem.
+Não houve um cliente real. Os requisitos partem de **premissas documentadas**, definidas a partir do que conheço de arenas de areia.
 
 Em [`docs/requisitos.md`](docs/requisitos.md) estão as perguntas que eu faria a um dono de arena, a premissa adotada para cada uma, os requisitos funcionais e não funcionais, as regras de negócio e as decisões de escopo.
 
