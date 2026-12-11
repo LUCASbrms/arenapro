@@ -2,8 +2,7 @@
 
 ## Como este levantamento foi feito
 Não houve entrevista com uma arena real. As respostas abaixo são **premissas**
-que defini a partir do que conheço de arenas de areia, de conversas informais
-com jogadores e da análise de apps de reserva de quadra que já existem.
+que defini a partir do que conheço de arenas de areia.
 
 ## 1. Perguntas e premissas
 
