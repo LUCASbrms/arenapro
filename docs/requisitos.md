@@ -60,11 +60,13 @@ que defini a partir do que conheço de arenas de areia.
 - RN01 – Uma quadra não pode ter duas reservas no mesmo horário.
 - RN02 – Cada reserva tem duração padrão de 1 hora.
 - RN03 – A arena funciona todos os dias, inclusive em feriados.
-- RN04 – O cliente deve confirmar a presença até um horário limite antes do jogo.
+- RN04 – O aluno deve confirmar a presença na aula até um horário limite antes do início (2 horas, ver "Turmas, aulas e presença").
 - RN05 – A reserva só é confirmada após o pagamento.
 - RN06 – A reserva sempre começa em hora cheia (ex.: 19:00, nunca 19:30), no horário de Brasília (America/Sao_Paulo). Evita buracos de 30 minutos na grade de horários.
 - RN07 – Cada aluno pode ter no máximo 1 plano de aulas ativo.
 - RN08 – Os créditos de aula não acumulam: os que não forem usados vencem junto com o período do plano.
+- RN09 – A aula de uma turma ocupa a quadra: não pode haver reserva no mesmo horário e quadra de uma aula, nem duas turmas no mesmo dia da semana, horário e quadra.
+- RN10 – Cada aula tem no máximo 8 alunos (6 no beach tennis kids).
 
 ### Premissas registradas durante o desenvolvimento
 - **Valor da reserva:** valor fictício fixo de R$ 100,00 por hora, igual para todas as quadras e horários (coerente com a premissa de que o preço não varia por horário). O valor é copiado para a reserva no momento em que ela é criada.
@@ -107,7 +109,7 @@ que defini a partir do que conheço de arenas de areia.
   | Mensal 2x por semana (MENSAL_2X) | 8 por mês | renova todo mês | R$ 200,00 por mês |
   | Pacote de 10 aulas (PACOTE_10) | 10 | 60 dias | R$ 350,00 |
 
-- **Créditos de aula:** cada plano dá créditos de aula. Nesta etapa o sistema guarda só o saldo e a validade; o consumo de um crédito a cada aula vem junto com as turmas e a chamada.
+- **Créditos de aula:** cada plano dá créditos de aula. Confirmar presença numa aula gasta 1 crédito; desconfirmar no prazo devolve (ver "Turmas, aulas e presença").
 - **Créditos não acumulam (RN08):** os créditos pertencem ao período do plano (a validade do pacote ou o mês do mensal) e vencem com ele. A sobra de um mês não passa para o seguinte.
 - **Quem contrata:** o próprio aluno, que escolhe o plano e paga na hora pelo pagamento simulado. Se o pagamento for recusado, nada é contratado. O valor vem sempre do catálogo, e o contrato guarda o valor da contratação: se o preço do catálogo mudar, quem já contratou continua pagando o mesmo.
 - **1 plano ativo por aluno (RN07):** para trocar de plano, o aluno espera o plano atual terminar. Duas contratações feitas ao mesmo tempo resultam em um único plano.
@@ -127,8 +129,38 @@ que defini a partir do que conheço de arenas de areia.
 
   ENCERRADA é o estado final. "Inadimplente" não é um estado do plano: é uma situação calculada a partir dos meses vencidos e não pagos.
 
+#### Turmas, aulas e presença
+- **Modalidades com aula:** beach tennis, vôlei, futevôlei, funcional e beach tennis kids (RF04).
+- **Cadastro de turmas:** só o ADMIN cria turmas. Cada turma tem modalidade, professor, quadra, dia da semana e horário fixos. O horário é sempre em hora cheia, no horário de Brasília, e cada aula dura 1 hora. A quadra precisa atender a modalidade da turma (ex.: uma turma de vôlei não pode ficar numa quadra só de beach tennis).
+- **Capacidade (valores fictícios):** 8 alunos por aula; 6 no beach tennis kids (RN10). A capacidade é definida pela modalidade no momento em que a turma é criada.
+- **A aula ocupa a quadra (RN09):** toda semana, no dia e horário da turma, a quadra fica bloqueada para reservas, a partir do momento em que a turma é criada. Não dá para:
+  - reservar a quadra no horário de uma aula (nem que a reserva só encoste meia hora nele);
+  - criar uma turma em cima de reservas futuras naquele dia da semana e horário (reservas antigas, canceladas ou expiradas não atrapalham);
+  - criar duas turmas na mesma quadra, no mesmo dia da semana e horário.
+- **Sem matrícula fixa:** o aluno não se matricula numa turma. Com um plano vigente, ele confirma presença aula por aula, em qualquer turma.
+- **Confirmar presença (RN04):** até 2 horas antes do início da aula (exatamente 2h antes ainda pode; 1 segundo depois já não). Confirmar gasta 1 crédito e ocupa 1 vaga. Sem crédito ou sem vaga, não confirma.
+- **De onde sai o crédito:** do período do plano que está valendo no momento da confirmação (a validade do pacote ou o mês do mensal). Esse crédito só vale para aulas que começam antes do fim desse período, porque os créditos não passam para o período seguinte (RN08). Exemplo: no último dia do mês, o aluno só confirma as aulas do mês seguinte quando ele começar; um avulso que vence na sexta não paga a aula de sábado.
+- **Inadimplente:** pode confirmar normalmente (não há bloqueio). O mês em aberto também dá créditos.
+- **Desconfirmar:** até 2 horas antes do início (mesmo prazo). Devolve o crédito e libera a vaga. Depois do prazo não dá mais para desconfirmar. O aluno pode confirmar de novo depois de desconfirmar, se ainda houver vaga e crédito.
+- **Chamada (RF03):** a partir do início da aula, só o professor da turma marca cada aluno confirmado como PRESENTE ou FALTOU. Ele pode marcar só parte dos alunos e corrigir depois (ex.: FALTOU → PRESENTE). Quem faltou não recebe o crédito de volta. O ADMIN pode ver a chamada, mas não marca.
+- **Disputa pela última vaga ou pelo último crédito:** se dois alunos confirmarem a última vaga ao mesmo tempo, só um consegue. Se o aluno gastar o último crédito em duas aulas ao mesmo tempo, só uma é confirmada. Nenhum crédito se perde.
+- **Ciclo de vida da confirmação de presença:**
+
+  | De | Para | Quando |
+  |---|---|---|
+  | (nada) | CONFIRMADA | o aluno confirma até 2h antes (gasta 1 crédito) |
+  | CONFIRMADA | DESCONFIRMADA | o aluno desconfirma até 2h antes (o crédito volta) |
+  | CONFIRMADA | PRESENTE ou FALTOU | o professor faz a chamada, depois do início da aula |
+  | PRESENTE | FALTOU (e vice-versa) | o professor corrige a chamada |
+
+  DESCONFIRMADA é um estado final daquela confirmação: se o aluno confirmar de novo, é uma confirmação nova. Uma confirmação que ninguém marcou continua CONFIRMADA, com o crédito gasto.
+
 ## 5. Glossário
+- **Aula:** uma ocorrência de uma turma num dia (ex.: a aula de terça, 15/12, às 19h). Dura 1 hora.
+- **Chamada:** registro feito pelo professor, depois do início da aula, de quem estava presente e de quem faltou.
+- **Confirmação de presença:** aviso do aluno de que vai a uma aula. Gasta 1 crédito e ocupa 1 vaga.
 - **Crédito de aula:** direito a participar de uma aula, dado pelo plano. Vence junto com o período do plano.
+- **Turma:** horário fixo semanal de aula de uma modalidade, com professor e quadra definidos (ex.: beach tennis às terças, 19h, na Quadra 3).
 - **Inadimplente:** aluno com mensalidade do plano mensal vencida (mais de 5 dias depois do início do mês) e não paga.
 - **No-show:** cliente que reservou e não compareceu. Se a reserva já foi paga,
   o dono não tem prejuízo; se não foi paga, o horário fica vago e a arena deixa de faturar.
@@ -136,8 +168,11 @@ que defini a partir do que conheço de arenas de areia.
 ## 6. Decisões de escopo
 - O aviso de cancelamento por clima foi retirado do MVP, porque as quadras são
   cobertas e as aulas não são canceladas por chuva.
-- Ficaram para depois: desfazer um no-show marcado por engano, penalidade para quem
-  acumula no-shows e a confirmação de presença antes do jogo (RN04).
-- Planos de aula, ficaram para depois: o consumo dos créditos (vem com as turmas e a chamada),
-  reembolso ao cancelar um plano, troca de plano no meio do período, cadastro e edição de planos
+- Ficaram para depois: desfazer um no-show marcado por engano e penalidade para quem
+  acumula no-shows. A confirmação de presença (RN04) foi feita para as aulas; nos jogos
+  (reservas), o pagamento antecipado já cumpre esse papel.
+- Turmas, ficaram para depois: encerrar ou editar uma turma, cancelar uma aula específica
+  (devolvendo os créditos), agenda única com reservas e aulas, impedir o aluno de confirmar
+  duas aulas no mesmo horário, lista de espera e o ADMIN confirmar presença em nome do aluno.
+- Planos de aula, ficaram para depois: reembolso ao cancelar um plano, troca de plano no meio do período, cadastro e edição de planos
   pelo ADMIN, cobrança automática no cartão a cada mês e bloqueio do aluno inadimplente.

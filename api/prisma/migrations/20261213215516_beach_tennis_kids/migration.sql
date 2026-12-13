@@ -1,0 +1,2 @@
+-- AlterEnum
+ALTER TYPE "Modalidade" ADD VALUE 'BEACH_TENNIS_KIDS';

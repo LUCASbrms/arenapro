@@ -18,17 +18,20 @@ enum Modalidade {
   FUTEVOLEI
   BEACH_TENNIS
   FUNCIONAL
+  BEACH_TENNIS_KIDS // turmas com capacidade menor (6 alunos)
 }
 
 model Usuario {
-  id          Int          @id @default(autoincrement())
-  nome        String
-  email       String       @unique
-  senhaHash   String       @map("senha_hash")
-  papel       Papel        @default(ALUNO)
-  criadoEm    DateTime     @default(now()) @map("criado_em")
-  reservas    Reserva[]
-  assinaturas Assinatura[]
+  id           Int           @id @default(autoincrement())
+  nome         String
+  email        String        @unique
+  senhaHash    String        @map("senha_hash")
+  papel        Papel         @default(ALUNO)
+  criadoEm     DateTime      @default(now()) @map("criado_em")
+  reservas     Reserva[]
+  assinaturas  Assinatura[]
+  turmas       Turma[] // turmas em que é o professor
+  confirmacoes Confirmacao[] // confirmações de presença como aluno
 
   @@map("usuarios")
 }
@@ -41,6 +44,7 @@ model Quadra {
   ativa       Boolean      @default(true)
   criadoEm    DateTime     @default(now()) @map("criado_em")
   reservas    Reserva[]
+  turmas      Turma[]
 
   @@map("quadras")
 }
@@ -212,14 +216,98 @@ model PeriodoAssinatura {
   inicio         DateTime      @db.Timestamptz(3)
   fim            DateTime      @db.Timestamptz(3)
   aulasIncluidas Int           @map("aulas_incluidas")
-  aulasUsadas    Int           @default(0) @map("aulas_usadas") // consumo: semana 3 (turmas e chamada)
+  aulasUsadas    Int           @default(0) @map("aulas_usadas") // +1 ao confirmar presença numa aula, -1 ao desconfirmar
   valor          Decimal       @db.Decimal(10, 2)
   status         StatusPeriodo @default(PENDENTE)
   venceEm        DateTime      @map("vence_em") @db.Timestamptz(3) // início + 5 dias de tolerância
   criadoEm       DateTime      @default(now()) @map("criado_em")
   atualizadoEm   DateTime      @updatedAt @map("atualizado_em")
   pagamentos     Pagamento[]
+  confirmacoes   Confirmacao[] // aulas pagas com os créditos deste período
 
   @@unique([assinaturaId, numero]) // impede o job e o pagamento de criarem o mesmo mês duas vezes
   @@map("periodos_assinatura")
+}
+
+// ---------------------------------------------------------------------------
+// Turmas, aulas e presença
+// ---------------------------------------------------------------------------
+
+// Horário fixo que se repete toda semana: modalidade, professor, quadra, dia e hora.
+// Não há matrícula: o aluno com plano confirma presença em cada aula (Confirmacao).
+//
+// A turma ocupa a quadra naquele dia e hora, toda semana, a partir de vigenteDesde.
+// Garantido no banco (escrito à mão na migration *_turmas):
+// - turma x turma: índice único parcial "turmas_um_horario_por_quadra";
+// - turma x reserva: gatilhos "turmas_bloqueio_reserva" e "reservas_bloqueio_turma"
+//   (UNIQUE/EXCLUDE só enxergam uma tabela, então a regra entre duas tabelas é gatilho).
+// CHECKs à mão: dia_semana 1..7, hora 0..23, capacidade > 0.
+model Turma {
+  id           Int        @id @default(autoincrement())
+  modalidade   Modalidade
+  professorId  Int        @map("professor_id")
+  professor    Usuario    @relation(fields: [professorId], references: [id], onDelete: Restrict)
+  quadraId     Int        @map("quadra_id")
+  quadra       Quadra     @relation(fields: [quadraId], references: [id], onDelete: Restrict)
+  diaSemana    Int        @map("dia_semana") // ISO 8601: 1 = segunda ... 7 = domingo
+  hora         Int // hora cheia de início no relógio de Brasília (0 a 23); a aula dura 1h
+  capacidade   Int // copiada na criação: 8 (6 no BEACH_TENNIS_KIDS)
+  ativa        Boolean    @default(true)
+  // A partir de quando a turma ocupa a quadra (o instante da criação). Reservas antigas
+  // naquele dia e hora não conflitam; a primeira aula é a primeira ocorrência depois disto.
+  vigenteDesde DateTime   @map("vigente_desde") @db.Timestamptz(3)
+  criadoEm     DateTime   @default(now()) @map("criado_em")
+  aulas        Aula[]
+
+  @@index([professorId])
+  @@map("turmas")
+}
+
+// Uma ocorrência concreta da turma (ex.: a aula de terça, 15/12, às 19h).
+// Criada só quando alguém confirma presença pela primeira vez (ON CONFLICT DO NOTHING
+// em cima do UNIQUE (turma_id, inicio)): aula sem ninguém confirmado não precisa de linha.
+// Toda operação numa aula começa travando esta linha (SELECT ... FOR UPDATE).
+model Aula {
+  id           Int           @id @default(autoincrement())
+  turmaId      Int           @map("turma_id")
+  turma        Turma         @relation(fields: [turmaId], references: [id], onDelete: Restrict)
+  inicio       DateTime      @db.Timestamptz(3)
+  fim          DateTime      @db.Timestamptz(3)
+  criadoEm     DateTime      @default(now()) @map("criado_em")
+  confirmacoes Confirmacao[]
+
+  @@unique([turmaId, inicio])
+  @@map("aulas")
+}
+
+enum StatusConfirmacao {
+  CONFIRMADA // o aluno vai: gastou 1 crédito e ocupa 1 vaga
+  DESCONFIRMADA // desistiu até 2h antes: o crédito voltou e a vaga foi liberada
+  PRESENTE // chamada do professor: compareceu (crédito gasto)
+  FALTOU // chamada do professor: não compareceu (crédito gasto, não volta)
+}
+
+// Presença de um aluno numa aula. O crédito sai do período guardado em periodoId
+// (o vigente na hora de confirmar) e volta para ele se o aluno desconfirmar.
+// No máximo 1 confirmação não desconfirmada por aluno na aula: índice único parcial
+// "confirmacoes_uma_por_aluno_na_aula" (à mão). Desconfirmar e confirmar de novo cria
+// outra linha, e o histórico fica guardado.
+model Confirmacao {
+  id              Int               @id @default(autoincrement())
+  aulaId          Int               @map("aula_id")
+  aula            Aula              @relation(fields: [aulaId], references: [id], onDelete: Restrict)
+  alunoId         Int               @map("aluno_id")
+  aluno           Usuario           @relation(fields: [alunoId], references: [id], onDelete: Restrict)
+  periodoId       Int               @map("periodo_id")
+  periodo         PeriodoAssinatura @relation(fields: [periodoId], references: [id], onDelete: Restrict)
+  status          StatusConfirmacao @default(CONFIRMADA)
+  confirmadaEm    DateTime          @map("confirmada_em") @db.Timestamptz(3)
+  desconfirmadaEm DateTime?         @map("desconfirmada_em") @db.Timestamptz(3)
+  chamadaEm       DateTime?         @map("chamada_em") @db.Timestamptz(3) // última marcação do professor
+  criadoEm        DateTime          @default(now()) @map("criado_em")
+  atualizadoEm    DateTime          @updatedAt @map("atualizado_em")
+
+  @@index([aulaId])
+  @@index([alunoId])
+  @@map("confirmacoes")
 }

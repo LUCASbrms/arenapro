@@ -9,9 +9,13 @@ if (!process.env.DATABASE_URL?.includes("arenapro_test")) {
 
 // Cada teste começa com as tabelas vazias, sem depender dos outros.
 // Ordem: dos "filhos" para os "pais" por causa das FKs
-// (pagamentos -> períodos -> assinaturas -> reservas -> quadras e usuários).
+// (confirmações -> aulas -> turmas; pagamentos -> períodos -> assinaturas;
+// reservas -> quadras e usuários).
 // A tabela "planos" NÃO é apagada: é o catálogo, inserido pela migration.
 beforeEach(async () => {
+  await prisma.confirmacao.deleteMany();
+  await prisma.aula.deleteMany();
+  await prisma.turma.deleteMany();
   await prisma.pagamento.deleteMany();
   await prisma.periodoAssinatura.deleteMany();
   await prisma.assinatura.deleteMany();

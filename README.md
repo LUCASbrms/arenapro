@@ -67,6 +67,10 @@ Em [`docs/requisitos.md`](docs/requisitos.md) estão as perguntas que eu faria a
 
 Erro de validação do Zod ou JSON malformado → 400; erros de regra de negócio (`AppError`) → o status definido no service; violação de campo único no banco (Prisma `P2002`) → 409; rota inexistente → 404; qualquer outro erro → 500, sem expor detalhes internos ao cliente.
 
+**A aula ocupa a quadra, garantido no banco.** Uma reserva não pode cair no horário de uma aula, e uma turma não pode ser criada em cima de reservas. Constraints como `UNIQUE` e `EXCLUDE` só enxergam uma tabela, e essa regra envolve duas (`reservas` e `turmas`). Por isso ela é feita com **gatilhos (triggers)** no PostgreSQL. Cada gatilho trava a linha da quadra antes de conferir: uma turma e uma reserva criadas no mesmo instante, no mesmo horário, ficam em fila, e só uma é gravada. Há um teste que dispara as duas ao mesmo tempo.
+
+**Última vaga e último crédito.** Confirmar presença trava a linha da aula, confere a vaga e desconta o crédito com um `UPDATE` condicional (`aulas_usadas < aulas_incluidas`). Dois alunos disputando a última vaga, ou um aluno gastando o último crédito em duas aulas ao mesmo tempo: só uma confirmação passa, e nenhum crédito se perde. Os testes cobrem os dois casos com requisições simultâneas.
+
 **Trava de segurança dos testes.** Os testes limpam as tabelas antes de cada caso, então o `tests/setup.ts` se recusa a rodar se o `DATABASE_URL` não apontar para o banco `arenapro_test`. O CI tem um passo que roda os testes de propósito com o banco errado e só passa se a trava bloquear.
 
 **Proteções do login e do token:**
@@ -135,7 +139,7 @@ Dados fictícios. A senha de todos é `senha123`.
 | ALUNO | `aluno@arenapro.dev` |
 | ALUNO | `inadimplente@arenapro.dev` |
 
-O seed também cria três quadras (Quadra 1, Quadra 2 e Quadra 3) e dois planos mensais: o do `aluno@arenapro.dev` está em dia, e o do `inadimplente@arenapro.dev` tem um mês vencido, para o relatório de inadimplentes não começar vazio. O catálogo de planos vem da própria migration.
+O seed também cria três quadras (Quadra 1, Quadra 2 e Quadra 3) e dois planos mensais: o do `aluno@arenapro.dev` está em dia, e o do `inadimplente@arenapro.dev` tem um mês vencido, para o relatório de inadimplentes não começar vazio. O catálogo de planos vem da própria migration. Há ainda três turmas do `professor@arenapro.dev` (beach tennis às terças 19h, beach tennis kids aos sábados 9h e vôlei às quartas 18h), e o `aluno@arenapro.dev` já vem confirmado na próxima aula de beach tennis.
 
 Exemplo de login:
 
@@ -192,6 +196,13 @@ npm run typecheck
 | GET | `/assinaturas/minhas` | ALUNO | Lista os planos do aluno, com saldo de créditos, validade e situação da mensalidade. |
 | POST | `/assinaturas/:id/pagar` | Dono do plano | Paga o mês em aberto mais antigo do plano mensal. |
 | PATCH | `/assinaturas/:id/cancelar` | Dono do plano ou ADMIN | Cancela um plano mensal em dia: deixa de renovar e vale até o fim do mês atual, sem reembolso. |
+| POST | `/turmas` | ADMIN | Cria uma turma (`{ modalidade, professorId, quadraId, diaSemana, hora }`): horário fixo semanal de 1h que bloqueia a quadra. Capacidade de 8 alunos (6 no beach tennis kids). |
+| GET | `/turmas` | Qualquer usuário autenticado | Lista as turmas ativas (`?modalidade=` filtra). |
+| GET | `/turmas/:id/aulas` | Qualquer usuário autenticado | Próximas 4 aulas da turma, com vagas restantes e se o usuário já confirmou. |
+| POST | `/turmas/:id/aulas/:data/confirmacao` | ALUNO | Confirma presença na aula do dia (`AAAA-MM-DD`) até 2h antes: gasta 1 crédito do plano e ocupa 1 vaga. |
+| DELETE | `/turmas/:id/aulas/:data/confirmacao` | ALUNO | Desconfirma até 2h antes: devolve o crédito e libera a vaga. |
+| GET | `/turmas/:id/aulas/:data/chamada` | Professor da turma ou ADMIN | Lista os alunos confirmados e a situação de cada um. |
+| PATCH | `/turmas/:id/aulas/:data/chamada` | Professor da turma | Marca PRESENTE ou FALTOU (`{ presencas: [{ alunoId, situacao }] }`) a partir do início da aula. Pode corrigir depois. |
 | GET | `/relatorios/no-shows` | ADMIN | Clientes com pelo menos 1 no-show, do que mais faltou para o que menos faltou. |
 | GET | `/relatorios/inadimplentes` | ADMIN | Alunos com mensalidade vencida e não paga (RF05), do atraso mais antigo para o mais recente. |
 
@@ -207,9 +218,10 @@ Sem token válido → 401. Com token de um papel sem permissão → 403.
   - [x] Pagamentos simulados de reservas e expiração automática das reservas não pagas em 30 minutos.
   - [x] Planos de aula (avulso, mensal e pacote) com saldo de créditos e validade, renovação mensal e relatório de inadimplentes.
 - [ ] **Semana 3:** aulas e IA
-  - Turmas por modalidade e chamada feita pelo professor.
-  - Consumo de créditos do plano a cada aula.
-  - IA que interpreta pedidos de reserva escritos em linguagem natural e escreve o resumo semanal para o dono da arena, sempre com fallback (o sistema continua funcionando se a IA falhar).
+  - [x] Turmas por modalidade (inclui beach tennis kids), com a aula bloqueando a quadra para reservas.
+  - [x] Confirmação de presença até 2h antes, consumindo 1 crédito do plano (devolvido se o aluno desconfirmar no prazo).
+  - [x] Chamada feita pelo professor da turma (PRESENTE ou FALTOU; quem falta não recebe o crédito de volta).
+  - [ ] IA que interpreta pedidos de reserva escritos em linguagem natural e escreve o resumo semanal para o dono da arena, sempre com fallback (o sistema continua funcionando se a IA falhar).
 - [ ] **Semana 4:** frontend e deploy
   - Frontend.
   - Dashboard de ocupação das quadras.

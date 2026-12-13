@@ -5,6 +5,10 @@ import { FUSO_ARENA, limitesDoDia } from "../src/lib/fuso";
 import { calcularExpiracao } from "../src/modules/reservas/reservas.service";
 import { fimDoPeriodo, inicioDoPeriodo } from "../src/modules/assinaturas/vigencia";
 import { vencimentoDoPeriodo } from "../src/modules/assinaturas/inadimplencia";
+import { AppError } from "../src/errors/AppError";
+import * as turmasService from "../src/modules/turmas/turmas.service";
+import * as aulasService from "../src/modules/turmas/aulas.service";
+import { podeAlterarConfirmacao, proximasAulas } from "../src/modules/turmas/regras";
 
 const UMA_HORA = 60 * 60 * 1000;
 
@@ -28,15 +32,16 @@ async function main() {
   }
 
   const quadras = [
-    { nome: "Quadra 1", modalidades: ["BEACH_TENNIS" as const] },
+    { nome: "Quadra 1", modalidades: ["BEACH_TENNIS" as const, "BEACH_TENNIS_KIDS" as const] },
     { nome: "Quadra 2", modalidades: ["VOLEI" as const, "FUTEVOLEI" as const] },
     { nome: "Quadra 3", modalidades: ["BEACH_TENNIS" as const, "FUNCIONAL" as const] },
   ];
 
+  // update das modalidades: um banco criado antes do BEACH_TENNIS_KIDS também recebe a modalidade nova.
   for (const q of quadras) {
     await prisma.quadra.upsert({
       where: { nome: q.nome },
-      update: {},
+      update: { modalidades: q.modalidades },
       create: q,
     });
   }
@@ -170,8 +175,45 @@ async function main() {
     });
   }
 
+  // Turmas fictícias do professor demo. Criadas pelo service (mesmas regras da API: capacidade
+  // pela modalidade, vigenteDesde = agora). Horários escolhidos para não bater com as reservas
+  // acima; se mesmo assim houver conflito com dados criados à mão, a turma é pulada com um aviso.
+  if ((await prisma.turma.count()) === 0) {
+    const professor = await prisma.usuario.findUniqueOrThrow({ where: { email: "professor@arenapro.dev" } });
+    const quadra3 = await prisma.quadra.findUniqueOrThrow({ where: { nome: "Quadra 3" } });
+    const turmas = [
+      { modalidade: "BEACH_TENNIS" as const, quadraId: quadra3.id, diaSemana: 2, hora: 19 }, // terça 19h
+      { modalidade: "BEACH_TENNIS_KIDS" as const, quadraId: quadra1.id, diaSemana: 6, hora: 9 }, // sábado 9h
+      { modalidade: "VOLEI" as const, quadraId: quadra2.id, diaSemana: 3, hora: 18 }, // quarta 18h
+    ];
+    for (const t of turmas) {
+      try {
+        await turmasService.criar({ ...t, professorId: professor.id });
+      } catch (erro) {
+        if (!(erro instanceof AppError)) throw erro;
+        console.warn(`Turma ${t.modalidade} (dia ${t.diaSemana}, ${t.hora}h) pulada: ${erro.message}`);
+      }
+    }
+  }
+
+  // Aluno demo confirmado na próxima aula de beach tennis em que a confirmação ainda está aberta.
+  // Pelo service: gasta 1 crédito do plano, como na API.
+  if ((await prisma.confirmacao.count({ where: { alunoId: aluno.id } })) === 0) {
+    const beach = await prisma.turma.findFirst({ where: { modalidade: "BEACH_TENNIS", ativa: true } });
+    const agora = new Date();
+    const proxima = beach && proximasAulas(beach, agora, 2).find((a) => podeAlterarConfirmacao(a.inicio, agora));
+    if (beach && proxima) {
+      try {
+        await aulasService.confirmar(aluno.id, beach.id, proxima.data);
+      } catch (erro) {
+        if (!(erro instanceof AppError)) throw erro;
+        console.warn(`Confirmação de exemplo pulada: ${erro.message}`);
+      }
+    }
+  }
+
   console.log(
-    "Seed concluído: 4 usuários, 3 quadras, reservas de exemplo (inclui 1 no-show) e 2 planos mensais (1 inadimplente).",
+    "Seed concluído: 4 usuários, 3 quadras, reservas de exemplo (inclui 1 no-show), 2 planos mensais (1 inadimplente) e 3 turmas.",
   );
 }
 

@@ -6,6 +6,7 @@ import { pagamentosRoutes } from "./modules/pagamentos/pagamentos.routes";
 import { relatoriosRoutes } from "./modules/relatorios/relatorios.routes";
 import { planosRoutes } from "./modules/planos/planos.routes";
 import { assinaturasRoutes } from "./modules/assinaturas/assinaturas.routes";
+import { turmasRoutes } from "./modules/turmas/turmas.routes";
 import { errorHandler, rotaNaoEncontrada } from "./middlewares/errorHandler";
 
 const app = express();
@@ -23,6 +24,7 @@ app.use("/pagamentos", pagamentosRoutes);
 app.use("/relatorios", relatoriosRoutes);
 app.use("/planos", planosRoutes);
 app.use("/assinaturas", assinaturasRoutes);
+app.use("/turmas", turmasRoutes);
 
 // A ordem importa: estes dois vêm depois de todas as rotas.
 app.use(rotaNaoEncontrada);
