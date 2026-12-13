@@ -79,3 +79,24 @@ export function ehHoraCheia(instante: Date) {
   const r = relogioEmSaoPaulo(instante);
   return r.minuto === 0 && r.segundo === 0 && instante.getUTCMilliseconds() === 0;
 }
+
+// "2026-12-15" -> 2 (terça). Padrão ISO 8601: 1 = segunda ... 7 = domingo
+// (o mesmo do extract(isodow) do Postgres, usado nos gatilhos das turmas).
+// A data já é um dia do calendário (sem hora), então não depende de fuso.
+export function diaDaSemanaIso(dia: string) {
+  const [ano, mes, d] = dia.split("-").map(Number);
+  const domingoZero = new Date(Date.UTC(ano, mes - 1, d)).getUTCDay(); // 0 = domingo
+  return domingoZero === 0 ? 7 : domingoZero;
+}
+
+// Que dia é no relógio de Brasília naquele instante, no formato AAAA-MM-DD.
+export function diaEmSaoPaulo(instante: Date) {
+  const r = relogioEmSaoPaulo(instante);
+  return `${r.ano}-${String(r.mes).padStart(2, "0")}-${String(r.dia).padStart(2, "0")}`;
+}
+
+// "2026-12-15" + n dias -> "2026-12-15 + n" (AAAA-MM-DD). Conta no calendário, sem fuso.
+export function somarDias(dia: string, n: number) {
+  const [ano, mes, d] = dia.split("-").map(Number);
+  return new Date(Date.UTC(ano, mes - 1, d + n)).toISOString().slice(0, 10);
+}

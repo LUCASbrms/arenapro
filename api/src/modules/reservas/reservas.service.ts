@@ -136,6 +136,10 @@ export async function criar(clienteId: number, { quadraId, inicio }: CriarReserv
     if (violouConstraint(erro, SQLSTATE.VIOLACAO_EXCLUSION, "reservas_sem_sobreposicao")) {
       throw new AppError(409, "HORARIO_INDISPONIVEL", "Esta quadra já está reservada nesse horário");
     }
+    // Gatilho "reservas_bloqueio_turma" (migration *_turmas): a aula de uma turma ocupa a quadra.
+    if (violouConstraint(erro, SQLSTATE.VIOLACAO_EXCLUSION, "reservas_conflito_com_turma")) {
+      throw new AppError(409, "HORARIO_INDISPONIVEL", "Esta quadra tem aula de uma turma nesse horário");
+    }
     throw erro; // qualquer outro erro segue para o errorHandler (500)
   }
 }
