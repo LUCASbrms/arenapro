@@ -10,3 +10,7 @@ export async function noShows(_req: Request, res: Response) {
 export async function inadimplentes(_req: Request, res: Response) {
   res.json(await relatoriosService.clientesInadimplentes());
 }
+
+export async function resumoSemanal(_req: Request, res: Response) {
+  res.json(await relatoriosService.resumoSemanal());
+}

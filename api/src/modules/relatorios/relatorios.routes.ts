@@ -11,3 +11,5 @@ relatoriosRoutes.use(autenticar, autorizar("ADMIN"));
 
 relatoriosRoutes.get("/no-shows", relatoriosController.noShows);
 relatoriosRoutes.get("/inadimplentes", relatoriosController.inadimplentes); // RF05
+// Resumo da última semana completa: números do banco + texto da IA (ou de template).
+relatoriosRoutes.get("/resumo-semanal", relatoriosController.resumoSemanal);

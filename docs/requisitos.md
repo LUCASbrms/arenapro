@@ -50,6 +50,8 @@ que defini a partir do que conheço de arenas de areia.
 - RF04 – O sistema deve permitir cadastrar turmas por modalidade (beach tennis, vôlei, futevôlei, funcional e beach tennis kids).
 - RF05 – O sistema deve exibir a lista de clientes com pagamentos em atraso.
 - RF06 – O sistema deve permitir que o aluno contrate e pague um plano de aulas e acompanhe o saldo de créditos e a validade.
+- RF07 – O sistema deve permitir que o aluno escreva o pedido de reserva em linguagem natural (ex.: "amanhã às 19h na quadra de vôlei") e receba uma proposta de horário com a disponibilidade, que ele confirma antes de a reserva ser criada.
+- RF08 – O sistema deve gerar para o dono (ADMIN) um resumo da última semana, com os números de reservas, ocupação, no-shows, receita e inadimplentes e um texto curto explicando esses números.
 
 ## 3. Requisitos não funcionais (RNF)
 - RNF01 – As senhas devem ser armazenadas criptografadas (bcrypt).
@@ -67,6 +69,8 @@ que defini a partir do que conheço de arenas de areia.
 - RN08 – Os créditos de aula não acumulam: os que não forem usados vencem junto com o período do plano.
 - RN09 – A aula de uma turma ocupa a quadra: não pode haver reserva no mesmo horário e quadra de uma aula, nem duas turmas no mesmo dia da semana, horário e quadra.
 - RN10 – Cada aula tem no máximo 8 alunos (6 no beach tennis kids).
+- RN11 – A IA nunca toma decisões nem calcula números: ela só extrai dados do pedido do aluno e escreve o texto do resumo. Regras, disponibilidade e números são sempre do sistema, e tudo o que a IA devolve é validado antes de ser usado.
+- RN12 – O sistema funciona sem a IA: se ela estiver desligada ou falhar, o aluno reserva pelo formulário normal e o resumo semanal sai com os mesmos números e um texto padrão.
 
 ### Premissas registradas durante o desenvolvimento
 - **Valor da reserva:** valor fictício fixo de R$ 100,00 por hora, igual para todas as quadras e horários (coerente com a premissa de que o preço não varia por horário). O valor é copiado para a reserva no momento em que ela é criada.
@@ -155,12 +159,38 @@ que defini a partir do que conheço de arenas de areia.
 
   DESCONFIRMADA é um estado final daquela confirmação: se o aluno confirmar de novo, é uma confirmação nova. Uma confirmação que ninguém marcou continua CONFIRMADA, com o crédito gasto.
 
+#### IA: reserva em linguagem natural e resumo semanal
+- **O que a IA faz (RN11):** na reserva, só lê o texto do aluno e preenche campos: dia, hora, duração, quadra e modalidade (quando citadas). No resumo, só escreve um texto curto em português a partir de números prontos. A IA não tem ferramentas: não consulta o banco nem executa ações.
+- **O que o sistema faz:** valida a resposta da IA (formato, valores possíveis e se a quadra existe), converte o dia e a hora para o horário de Brasília, aplica as regras de reserva e verifica se a quadra está livre (reservas e aulas de turma, RN09). Os números do resumo são calculados direto do banco.
+- **A IA não cria reserva (RF07):** ela devolve uma proposta (quadra, início, fim e se está disponível). A reserva só é criada quando o aluno confirma, pelo mesmo caminho da reserva normal, com as mesmas regras, valor e prazo de pagamento. Entre a proposta e a confirmação, outra pessoa pode reservar o horário; nesse caso, a confirmação é recusada como em qualquer reserva.
+- **Contexto enviado à IA:** a data e a hora atuais em Brasília, um calendário dos próximos 14 dias com o nome de cada dia (para ela entender "amanhã" e "sábado") e a lista de quadras ativas (nome e modalidades).
+- **Regras aplicadas ao pedido:**
+  - Só reservas de 1 hora (RN02). Outra duração ("2 horas") é recusada com a explicação; para jogar mais tempo, o aluno faz uma reserva para cada hora.
+  - Só hora cheia (RN06): "19h30" é recusado.
+  - Horário que já passou é recusado.
+  - Sem dia ou sem hora, ou se o texto não for um pedido de reserva: o sistema responde que não entendeu e dá um exemplo.
+  - Se o aluno citar a quadra, a proposta é para ela. Se citar só a modalidade, o sistema escolhe a primeira quadra livre que a atende. Se não citar nenhuma, a primeira quadra livre. Se nenhuma estiver livre, a proposta vem como indisponível.
+  - O pedido tem no máximo 300 caracteres.
+- **Origem da reserva:** a reserva criada a partir da proposta da IA fica marcada com origem IA. É só uma informação para estatística, declarada pelo próprio app: não muda nenhuma regra, valor ou permissão.
+- **Quando a IA falha (RN12):** IA desligada (sem chave configurada), sem resposta em 10 segundos, recusa do modelo, resposta cortada por limite de tamanho ou resposta fora do formato. Na reserva, o aluno recebe o aviso de que o assistente está indisponível e usa o formulário. No resumo, os números continuam iguais e o texto vem de um modelo fixo, com a indicação de que não foi gerado pela IA.
+- **Resumo semanal (RF08):** cobre a última semana completa, de segunda 00:00 até a segunda seguinte 00:00, no horário de Brasília. Números:
+  - reservas da semana (pelo início do jogo), no total e por situação;
+  - no-shows da semana;
+  - ocupação: horas ocupadas (reservas pagas, inclusive no-show, e aulas das turmas) divididas pelas horas disponíveis (quadras ativas × 7 dias × horas de funcionamento);
+  - receita: o que foi pago na semana em reservas e em mensalidades, menos os reembolsos feitos na semana;
+  - inadimplentes: quantos alunos e quanto devem, na situação do momento em que o relatório é gerado (mesma regra do RF05).
+- **Horário de funcionamento (premissa fictícia, não é dado de arena real):** das 7h às 23h, todos os dias (16 horas por dia). Usado só no cálculo da ocupação e definido num único lugar no código. Simplificação: uma reserva fora desse horário também conta como hora ocupada.
+- **Privacidade:** no resumo, a IA recebe só números agregados, sem nome, e-mail ou identificador de aluno. Na reserva, o texto digitado pelo aluno é enviado à Anthropic sem o nome, o e-mail ou o identificador dele, e o nosso servidor não grava esse texto em log. O envio segue a política de dados da Anthropic.
+- **Texto do aluno é dado, não instrução:** o pedido vai separado do resto da mensagem, a IA é orientada a ignorar instruções escritas nele, não tem ferramentas e só pode responder no formato definido pelo sistema, que valida tudo de novo.
+- **Modelo:** configurável. Padrão: Claude Opus 5.5 (`claude-opus-5-5`), com esforço baixo (tarefas simples e respostas mais rápidas).
+
 ## 5. Glossário
 - **Aula:** uma ocorrência de uma turma num dia (ex.: a aula de terça, 15/12, às 19h). Dura 1 hora.
 - **Chamada:** registro feito pelo professor, depois do início da aula, de quem estava presente e de quem faltou.
 - **Confirmação de presença:** aviso do aluno de que vai a uma aula. Gasta 1 crédito e ocupa 1 vaga.
 - **Crédito de aula:** direito a participar de uma aula, dado pelo plano. Vence junto com o período do plano.
 - **Turma:** horário fixo semanal de aula de uma modalidade, com professor e quadra definidos (ex.: beach tennis às terças, 19h, na Quadra 3).
+- **Proposta de reserva:** resposta da IA já conferida pelo sistema (quadra, início, fim e se está livre). Não segura o horário; a reserva só existe depois que o aluno confirma.
 - **Inadimplente:** aluno com mensalidade do plano mensal vencida (mais de 5 dias depois do início do mês) e não paga.
 - **No-show:** cliente que reservou e não compareceu. Se a reserva já foi paga,
   o dono não tem prejuízo; se não foi paga, o horário fica vago e a arena deixa de faturar.
@@ -176,3 +206,9 @@ que defini a partir do que conheço de arenas de areia.
   duas aulas no mesmo horário, lista de espera e o ADMIN confirmar presença em nome do aluno.
 - Planos de aula, ficaram para depois: reembolso ao cancelar um plano, troca de plano no meio do período, cadastro e edição de planos
   pelo ADMIN, cobrança automática no cartão a cada mês e bloqueio do aluno inadimplente.
+- IA: não usamos o fallback automático para outro modelo quando a IA recusa um pedido. Uma
+  recusa vira "assistente indisponível" na hora, por simplicidade e para respeitar o tempo
+  máximo de 10 segundos (refazer o pedido em outro modelo poderia passar disso). O fallback
+  do sistema é o formulário normal de reserva.
+- IA, ficaram para depois: reservar mais de 1 hora num único pedido, sugerir outros horários
+  quando o pedido está ocupado e escolher a semana do resumo.

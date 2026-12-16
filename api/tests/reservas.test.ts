@@ -61,6 +61,16 @@ describe("POST /reservas", () => {
     });
   });
 
+  it("aceita origem IA, só informativa: valor, status e prazo são os mesmos da MANUAL", async () => {
+    const res = await request(app)
+      .post("/reservas")
+      .set(aluno.header)
+      .send({ quadraId: quadra.id, inicio: AS_19H, origem: "IA" });
+
+    expect(res.status).toBe(201);
+    expect(res.body).toMatchObject({ origem: "IA", status: "PENDENTE", valor: "100.00", fim: "2030-03-10T23:00:00.000Z" });
+  });
+
   it("retorna 401 sem token", async () => {
     const res = await request(app).post("/reservas").send({ quadraId: quadra.id, inicio: AS_19H });
     expect(res.status).toBe(401);
@@ -70,8 +80,8 @@ describe("POST /reservas", () => {
     ["status", { status: "CONFIRMADA" }],
     ["valor", { valor: 1 }],
     ["fim", { fim: "2030-03-10T23:00:00-03:00" }],
-    ["origem", { origem: "IA" }],
     ["clienteId", { clienteId: 999 }],
+    ["origem com valor desconhecido", { origem: "WHATSAPP" }],
   ])("rejeita o campo %s no body (400)", async (_campo, extra) => {
     const res = await request(app)
       .post("/reservas")
