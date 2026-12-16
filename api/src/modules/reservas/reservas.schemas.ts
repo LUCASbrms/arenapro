@@ -4,8 +4,8 @@ import { ehHoraCheia } from "../../lib/fuso";
 // Schemas Zod das reservas.
 
 // POST /reservas
-// strictObject: o cliente só informa quadra e início. fim (RN02: sempre 1h),
-// status (RN05: nasce PENDENTE), valor e origem são decididos pela API;
+// strictObject: o cliente informa quadra e início (e, opcionalmente, a origem).
+// fim (RN02: sempre 1h), status (RN05: nasce PENDENTE) e valor são decididos pela API;
 // mandar qualquer um deles -> 400.
 export const criarReservaSchema = z.strictObject({
   quadraId: z
@@ -21,6 +21,10 @@ export const criarReservaSchema = z.strictObject({
     })
     .transform((texto) => new Date(texto))
     .refine(ehHoraCheia, "inicio deve ser em hora cheia no horário de Brasília (ex.: 19:00)"),
+  // Opcional e SÓ INFORMATIVO: "IA" quando o app criou a reserva a partir da proposta do
+  // POST /ia/reservas/interpretar. É declarado pelo cliente (a API não tem como conferir),
+  // então não altera nenhuma regra: valor, prazo, validações e permissões são os mesmos.
+  origem: z.enum(["MANUAL", "IA"], { error: "origem deve ser MANUAL ou IA" }).optional(),
 });
 
 // GET /reservas?quadraId=1&dia=2026-12-10  (query string chega como texto)

@@ -35,6 +35,7 @@ Em [`docs/requisitos.md`](docs/requisitos.md) estão as perguntas que eu faria a
 | ORM | Prisma 7 (`@prisma/adapter-pg`) | Schema declarativo, migrations versionadas e client tipado gerado a partir do schema. |
 | Validação | Zod | Valida body, params e query na entrada da API e gera mensagens de erro por campo. |
 | Autenticação | JWT (`jsonwebtoken`) + `bcryptjs` | Token sem estado com o papel do usuário; senhas guardadas apenas como hash bcrypt (RNF01). |
+| IA | `@anthropic-ai/sdk` (Claude) | SDK oficial com structured outputs: a resposta vem no formato de um schema gerado do próprio Zod. Opcional: sem chave, a API funciona sem IA. |
 | Testes | Jest + Supertest + `@swc/jest` | Testes de integração das rotas HTTP contra um banco real; o `@swc/jest` compila o TypeScript rapidamente. |
 | Infraestrutura | Docker + Docker Compose | Sobe o PostgreSQL (e a API) com um comando, igual em qualquer máquina (RNF03). |
 | CI | GitHub Actions | A cada push e pull request na `main`, roda migrations, checagem de tipos e testes. |
@@ -70,6 +71,8 @@ Erro de validação do Zod ou JSON malformado → 400; erros de regra de negóci
 **A aula ocupa a quadra, garantido no banco.** Uma reserva não pode cair no horário de uma aula, e uma turma não pode ser criada em cima de reservas. Constraints como `UNIQUE` e `EXCLUDE` só enxergam uma tabela, e essa regra envolve duas (`reservas` e `turmas`). Por isso ela é feita com **gatilhos (triggers)** no PostgreSQL. Cada gatilho trava a linha da quadra antes de conferir: uma turma e uma reserva criadas no mesmo instante, no mesmo horário, ficam em fila, e só uma é gravada. Há um teste que dispara as duas ao mesmo tempo.
 
 **Última vaga e último crédito.** Confirmar presença trava a linha da aula, confere a vaga e desconta o crédito com um `UPDATE` condicional (`aulas_usadas < aulas_incluidas`). Dois alunos disputando a última vaga, ou um aluno gastando o último crédito em duas aulas ao mesmo tempo: só uma confirmação passa, e nenhum crédito se perde. Os testes cobrem os dois casos com requisições simultâneas.
+
+**IA com limites claros.** A IA (SDK oficial `@anthropic-ai/sdk`, modelo configurável, padrão `claude-opus-5-5` com esforço baixo) só faz duas coisas: extrair dados de um pedido de reserva e escrever o texto do resumo semanal. Ela não tem ferramentas, responde num formato fixo (structured outputs) e tudo o que devolve é validado de novo com Zod. Regras, disponibilidade e números são do nosso código. Fica atrás da interface `ClienteIa`, no mesmo padrão do gateway de pagamento: implementação real, uma desligada (sem chave) e uma simulada (testes e CI nunca chamam a API real). Com erro, timeout de 10s, recusa ou resposta inválida, a interpretação responde `503 IA_INDISPONIVEL` (o aluno usa o formulário) e o resumo sai com um texto de template (`geradoPorIa: false`). A IA do resumo recebe só números agregados, sem nome nem e-mail de aluno.
 
 **Trava de segurança dos testes.** Os testes limpam as tabelas antes de cada caso, então o `tests/setup.ts` se recusa a rodar se o `DATABASE_URL` não apontar para o banco `arenapro_test`. O CI tem um passo que roda os testes de propósito com o banco errado e só passa se a trava bloquear.
 
@@ -111,6 +114,8 @@ No `.env`, troque o `JWT_SECRET` por um valor longo e aleatório (mínimo 32 car
 ```bash
 node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"
 ```
+
+A IA é opcional. Para ligá-la, preencha `ANTHROPIC_API_KEY` no `api/.env` (o modelo vem de `ANTHROPIC_MODEL`, padrão `claude-opus-5-5`). Sem chave, a API funciona normalmente com a IA desligada.
 
 ```bash
 # 5. Gerar o Prisma Client
@@ -185,7 +190,7 @@ npm run typecheck
 | POST | `/quadras` | ADMIN | Cria uma quadra. |
 | PATCH | `/quadras/:id` | ADMIN | Edita uma quadra. |
 | DELETE | `/quadras/:id` | ADMIN | Desativa uma quadra (soft delete: `ativa = false`). |
-| POST | `/reservas` | Qualquer usuário autenticado | Reserva uma quadra por 1 hora (`{ quadraId, inicio }`, em hora cheia). Nasce PENDENTE e expira se não for paga em 30 minutos. |
+| POST | `/reservas` | Qualquer usuário autenticado | Reserva uma quadra por 1 hora (`{ quadraId, inicio }`, em hora cheia). Nasce PENDENTE e expira se não for paga em 30 minutos. `origem` (`MANUAL` ou `IA`) é opcional e só informativa: não muda nenhuma regra. |
 | GET | `/reservas/minhas` | Qualquer usuário autenticado | Lista as reservas do próprio usuário. |
 | GET | `/reservas?quadraId=&dia=AAAA-MM-DD` | Qualquer usuário autenticado | Agenda de uma quadra no dia (horário de Brasília), sem dados dos clientes. |
 | PATCH | `/reservas/:id/cancelar` | Dono da reserva ou ADMIN | Cancela antes do início, com reembolso por faixa de antecedência se já estava paga. |
@@ -205,6 +210,8 @@ npm run typecheck
 | PATCH | `/turmas/:id/aulas/:data/chamada` | Professor da turma | Marca PRESENTE ou FALTOU (`{ presencas: [{ alunoId, situacao }] }`) a partir do início da aula. Pode corrigir depois. |
 | GET | `/relatorios/no-shows` | ADMIN | Clientes com pelo menos 1 no-show, do que mais faltou para o que menos faltou. |
 | GET | `/relatorios/inadimplentes` | ADMIN | Alunos com mensalidade vencida e não paga (RF05), do atraso mais antigo para o mais recente. |
+| GET | `/relatorios/resumo-semanal` | ADMIN | Números da última semana completa (reservas, ocupação, no-shows, receita e inadimplentes) com um texto curto escrito pela IA, ou por um modelo fixo se a IA estiver fora (`geradoPorIa`). |
+| POST | `/ia/reservas/interpretar` | ALUNO | Interpreta um pedido em linguagem natural (`{ texto }`, até 300 caracteres) e devolve uma proposta (quadra, início, fim, disponível). Não cria a reserva: o app envia `reserva` ao `POST /reservas` depois que o aluno confirma. |
 
 Sem token válido → 401. Com token de um papel sem permissão → 403.
 
@@ -217,11 +224,12 @@ Sem token válido → 401. Com token de um papel sem permissão → 403.
   - [x] No-show marcado pelo ADMIN (sem reembolso), reservas finalizadas automaticamente como realizadas e relatório de clientes com no-show.
   - [x] Pagamentos simulados de reservas e expiração automática das reservas não pagas em 30 minutos.
   - [x] Planos de aula (avulso, mensal e pacote) com saldo de créditos e validade, renovação mensal e relatório de inadimplentes.
-- [ ] **Semana 3:** aulas e IA
+- [x] **Semana 3:** aulas e IA
   - [x] Turmas por modalidade (inclui beach tennis kids), com a aula bloqueando a quadra para reservas.
   - [x] Confirmação de presença até 2h antes, consumindo 1 crédito do plano (devolvido se o aluno desconfirmar no prazo).
   - [x] Chamada feita pelo professor da turma (PRESENTE ou FALTOU; quem falta não recebe o crédito de volta).
-  - [ ] IA que interpreta pedidos de reserva escritos em linguagem natural e escreve o resumo semanal para o dono da arena, sempre com fallback (o sistema continua funcionando se a IA falhar).
+  - [x] IA que interpreta pedidos de reserva escritos em linguagem natural (devolve uma proposta; quem reserva é o aluno, ao confirmar).
+  - [x] Resumo semanal para o dono: números calculados no banco e texto escrito pela IA, com texto de template quando a IA está fora.
 - [ ] **Semana 4:** frontend e deploy
   - Frontend.
   - Dashboard de ocupação das quadras.

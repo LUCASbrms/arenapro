@@ -1,5 +1,18 @@
 import { prisma } from "../../lib/prisma";
+import { Prisma, type StatusReserva } from "../../generated/prisma/client";
+import { somarDias } from "../../lib/fuso";
 import { resumoFinanceiro } from "../assinaturas/inadimplencia";
+import { inicioDaAula } from "../turmas/regras";
+import { clienteIa } from "../ia/cliente";
+import { registrarFalhaIa, type NumerosResumoSemanal } from "../ia/cliente/ClienteIa";
+import { resumoGeradoSchema } from "../ia/ia.schemas";
+import {
+  HORARIO_FUNCIONAMENTO,
+  HORAS_ABERTAS_POR_DIA,
+  percentualDeOcupacao,
+  semanaAnterior,
+  textoDeTemplate,
+} from "./resumoSemanal";
 
 // Service dos relatórios do ADMIN: só leitura, sem regra de escrita.
 
@@ -70,4 +83,115 @@ export async function clientesInadimplentes(agora = new Date()) {
       (x, y) =>
         x.vencidoDesde.getTime() - y.vencidoDesde.getTime() || x.cliente.nome.localeCompare(y.cliente.nome, "pt-BR"),
     );
+}
+
+// ---------------------------------------------------------------------------
+// Resumo semanal para o dono (ADMIN)
+// ---------------------------------------------------------------------------
+
+const TODOS_OS_STATUS: StatusReserva[] = ["PENDENTE", "CONFIRMADA", "CANCELADA", "NO_SHOW", "REALIZADA", "EXPIRADA"];
+
+// Reservas que contam como horário usado na ocupação: as pagas (o cliente faltar no
+// NO_SHOW não devolve o horário). PENDENTE de uma semana que já passou já expirou.
+const STATUS_QUE_OCUPARAM = ["CONFIRMADA", "REALIZADA", "NO_SHOW"];
+
+// Os números da semana, calculados SEMPRE pelo nosso código a partir do banco (nunca pela IA).
+// Só agregados: nenhum nome, e-mail ou id de aluno sai daqui.
+export async function numerosDaSemana(agora = new Date()): Promise<NumerosResumoSemanal> {
+  const semana = semanaAnterior(agora);
+  const naSemana = { gte: semana.inicio, lt: semana.fim };
+
+  // Reservas por status (pelo início do jogo).
+  const grupos = await prisma.reserva.groupBy({ by: ["status"], where: { inicio: naSemana }, _count: { _all: true } });
+  const porStatus = Object.fromEntries(TODOS_OS_STATUS.map((s) => [s, 0])) as Record<StatusReserva, number>;
+  for (const g of grupos) porStatus[g.status] = g._count._all;
+  const total = grupos.reduce((soma, g) => soma + g._count._all, 0);
+
+  // Ocupação. Horas de reserva somadas no próprio SQL, recortadas aos limites da semana
+  // (um jogo de domingo 23h que passa da meia-noite conta só a parte da semana).
+  // Simplificação: não recorta ao horário de funcionamento (reserva às 6h também conta).
+  const [linha] = await prisma.$queryRaw<{ horas: unknown }[]>`
+    SELECT COALESCE(SUM(EXTRACT(EPOCH FROM (LEAST(r.fim, ${semana.fim}) - GREATEST(r.inicio, ${semana.inicio})))), 0) / 3600 AS horas
+    FROM reservas r
+    JOIN quadras q ON q.id = r.quadra_id
+    WHERE q.ativa
+      AND r.status::text IN (${Prisma.join(STATUS_QUE_OCUPARAM)})
+      AND r.inicio < ${semana.fim}
+      AND r.fim > ${semana.inicio}`;
+  const horasDeReserva = Number(linha?.horas ?? 0);
+
+  // Aulas de turma também ocupam a quadra (RN09): 1h por turma ativa, se a turma já
+  // existia no horário da aula daquela semana.
+  const turmas = await prisma.turma.findMany({
+    where: { ativa: true, quadra: { ativa: true } },
+    select: { diaSemana: true, hora: true, vigenteDesde: true },
+  });
+  const horasDeAula = turmas.filter(
+    (t) => inicioDaAula(t, somarDias(semana.primeiroDia, t.diaSemana - 1)) !== null,
+  ).length;
+
+  const quadrasAtivas = await prisma.quadra.count({ where: { ativa: true } });
+  const horasOcupadas = Math.round((horasDeReserva + horasDeAula) * 10) / 10;
+  const horasDisponiveis = quadrasAtivas * 7 * HORAS_ABERTAS_POR_DIA;
+
+  // Receita: dinheiro que entrou na semana (pagoEm) menos o que foi devolvido (estornadoEm).
+  // Um pagamento estornado depois continua contando como entrada na semana em que foi pago.
+  const somaPaga = (filtro: Prisma.PagamentoWhereInput) =>
+    prisma.pagamento.aggregate({ _sum: { valor: true }, where: { pagoEm: naSemana, ...filtro } });
+  const [deReservas, deMensalidades, reembolsos] = await Promise.all([
+    somaPaga({ reservaId: { not: null } }),
+    somaPaga({ periodoId: { not: null } }),
+    prisma.pagamento.aggregate({ _sum: { valorReembolsado: true }, where: { estornadoEm: naSemana } }),
+  ]);
+  const zero = new Prisma.Decimal(0);
+  const receitaReservas = deReservas._sum.valor ?? zero;
+  const receitaMensalidades = deMensalidades._sum.valor ?? zero;
+  const valorReembolsado = reembolsos._sum.valorReembolsado ?? zero;
+
+  // Inadimplentes: situação no momento do relatório (mesma regra do RF05), só a contagem e a soma.
+  const inadimplentes = await clientesInadimplentes(agora);
+  const valorEmAberto = inadimplentes.reduce((soma, i) => soma.plus(i.valorEmAberto), zero);
+
+  const hora = (h: number) => `${String(h).padStart(2, "0")}:00`;
+  return {
+    periodo: { inicio: semana.primeiroDia, fim: semana.ultimoDia },
+    reservas: { total, porStatus },
+    ocupacao: {
+      horasOcupadas,
+      horasDisponiveis,
+      percentual: percentualDeOcupacao(horasOcupadas, horasDisponiveis),
+      horarioFuncionamento: `${hora(HORARIO_FUNCIONAMENTO.abre)}-${hora(HORARIO_FUNCIONAMENTO.fecha)}`,
+    },
+    noShows: porStatus.NO_SHOW,
+    receita: {
+      reservas: receitaReservas.toFixed(2),
+      mensalidades: receitaMensalidades.toFixed(2),
+      reembolsos: valorReembolsado.toFixed(2),
+      liquida: receitaReservas.plus(receitaMensalidades).minus(valorReembolsado).toFixed(2),
+    },
+    inadimplentes: { quantidade: inadimplentes.length, valorEmAberto: valorEmAberto.toFixed(2) },
+  };
+}
+
+// GET /relatorios/resumo-semanal: números + texto. O texto vem da IA quando ela responde
+// algo válido; senão, do template (geradoPorIa: false). A IA nunca derruba o relatório.
+export async function resumoSemanal(agora = new Date()) {
+  const semana = semanaAnterior(agora);
+  const numeros = await numerosDaSemana(agora);
+
+  let texto = textoDeTemplate(numeros);
+  let geradoPorIa = false;
+  try {
+    const resultado = resumoGeradoSchema.safeParse(await clienteIa.escreverResumoSemanal(numeros));
+    if (resultado.success) {
+      texto = resultado.data.texto;
+      geradoPorIa = true;
+    } else {
+      registrarFalhaIa("resumo semanal", new Error("resposta fora do schema"));
+    }
+  } catch (erro) {
+    registrarFalhaIa("resumo semanal", erro);
+  }
+
+  return { periodo: { inicio: semana.inicio, fim: semana.fim }, numeros, texto, geradoPorIa };
 }

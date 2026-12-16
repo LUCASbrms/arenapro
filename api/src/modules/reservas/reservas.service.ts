@@ -1,6 +1,7 @@
 import { prisma } from "../../lib/prisma";
 import { AppError } from "../../errors/AppError";
-import { limitesDoDia } from "../../lib/fuso";
+import { diaDaSemanaIso, diaEmSaoPaulo, limitesDoDia, relogioEmSaoPaulo } from "../../lib/fuso";
+import { inicioDaAula } from "../turmas/regras";
 import { SQLSTATE, violouConstraint } from "../../lib/erroBanco";
 import type { Prisma, Reserva, StatusReserva } from "../../generated/prisma/client";
 import type { UsuarioToken } from "../../lib/jwt";
@@ -98,7 +99,37 @@ export function erroDeReservaExpirada() {
 // Casos de uso
 // ---------------------------------------------------------------------------
 
-export async function criar(clienteId: number, { quadraId, inicio }: CriarReservaDTO) {
+// A quadra está livre para uma reserva de 1h começando em hora cheia ("inicio")?
+// Usada pela interpretação com IA para PROPOR um horário; não reserva nada.
+// Confere as mesmas regras que o banco garante no INSERT:
+// - outra reserva que ocupa o horário (constraint "reservas_sem_sobreposicao"; PENDENTE
+//   vencida não conta, como na agenda do dia);
+// - aula de turma ativa nesse dia da semana e hora (gatilho "reservas_bloqueio_turma", RN09).
+// É só uma consulta: entre a proposta e o POST /reservas alguém pode pegar o horário,
+// e aí o POST responde 409 como sempre.
+export async function quadraLivreNoHorario(quadraId: number, inicio: Date, fim: Date, agora = new Date()) {
+  const reserva = await prisma.reserva.findFirst({
+    where: {
+      quadraId,
+      status: { notIn: STATUS_QUE_LIBERAM_HORARIO },
+      NOT: { status: "PENDENTE", expiraEm: { lte: agora } },
+      inicio: { lt: fim },
+      fim: { gt: inicio },
+    },
+    select: { id: true },
+  });
+  if (reserva) return false;
+
+  const dia = diaEmSaoPaulo(inicio);
+  const turmas = await prisma.turma.findMany({
+    where: { quadraId, ativa: true, diaSemana: diaDaSemanaIso(dia), hora: relogioEmSaoPaulo(inicio).hora },
+    select: { diaSemana: true, hora: true, vigenteDesde: true },
+  });
+  // inicioDaAula devolve null se a turma ainda não existia nesse dia (vigenteDesde).
+  return !turmas.some((turma) => inicioDaAula(turma, dia) !== null);
+}
+
+export async function criar(clienteId: number, { quadraId, inicio, origem }: CriarReservaDTO) {
   const quadra = await prisma.quadra.findUnique({ where: { id: quadraId } });
   if (!quadra) {
     throw new AppError(404, "QUADRA_NAO_ENCONTRADA", `Quadra ${quadraId} não encontrada`);
@@ -128,7 +159,10 @@ export async function criar(clienteId: number, { quadraId, inicio }: CriarReserv
         fim: new Date(inicio.getTime() + UMA_HORA_EM_MS),
         valor: VALOR_RESERVA,
         expiraEm: calcularExpiracao(agora, inicio),
-        // status (PENDENTE, RN05) e origem (MANUAL) usam o default do schema
+        // Só informativo (estatística): MANUAL por padrão, IA quando o app usou a proposta
+        // da IA. Não muda nenhuma regra: valor, prazo e validações são os mesmos.
+        origem,
+        // status (PENDENTE, RN05) usa o default do schema
       },
     });
     return paraResposta(reserva);
