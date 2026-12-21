@@ -9,9 +9,12 @@ import { assinaturasRoutes } from "./modules/assinaturas/assinaturas.routes";
 import { turmasRoutes } from "./modules/turmas/turmas.routes";
 import { iaRoutes } from "./modules/ia/ia.routes";
 import { errorHandler, rotaNaoEncontrada } from "./middlewares/errorHandler";
+import { corsMiddleware } from "./lib/cors";
 
 const app = express();
 
+// CORS antes de tudo: o preflight (OPTIONS) do navegador é respondido aqui, sem chegar às rotas.
+app.use(corsMiddleware);
 app.use(express.json());
 
 app.get("/health", (_req, res) => {

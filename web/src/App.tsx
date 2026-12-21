@@ -1,0 +1,71 @@
+import { useState, type ReactNode } from "react";
+import { BrowserRouter, Navigate, Route, Routes } from "react-router";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { ErroApi } from "./api/cliente";
+import { AuthProvider } from "./auth/AuthContext";
+import { RotaProtegida } from "./auth/RotaProtegida";
+import { Layout } from "./componentes/Layout";
+import { Login } from "./paginas/Login";
+import { Cadastro } from "./paginas/Cadastro";
+import { Agenda } from "./paginas/Agenda";
+import { ReservarComIa } from "./paginas/ReservarComIa";
+import { MinhasReservas } from "./paginas/MinhasReservas";
+import { NaoEncontrada } from "./paginas/NaoEncontrada";
+
+// Ponto de montagem do app: o cache de dados (TanStack Query), o login (AuthProvider)
+// e as rotas. Separado em pedaços para os testes usarem os mesmos providers e rotas
+// com um roteador em memória (MemoryRouter) no lugar do BrowserRouter.
+
+export function criarQueryClient() {
+  return new QueryClient({
+    defaultOptions: {
+      queries: {
+        // Erro 4xx é resposta definitiva da API (repetir não muda nada); só tenta de novo
+        // uma vez em erro de rede ou 5xx.
+        retry: (falhas, erro) => !(erro instanceof ErroApi && erro.status >= 400 && erro.status < 500) && falhas < 1,
+        refetchOnWindowFocus: true,
+      },
+    },
+  });
+}
+
+export function Provedores({ queryClient, children }: { queryClient: QueryClient; children: ReactNode }) {
+  return (
+    <QueryClientProvider client={queryClient}>
+      <AuthProvider>{children}</AuthProvider>
+    </QueryClientProvider>
+  );
+}
+
+export function RotasDoApp() {
+  return (
+    <Routes>
+      <Route path="/login" element={<Login />} />
+      <Route path="/cadastro" element={<Cadastro />} />
+
+      {/* Telas logadas: primeiro o porteiro, depois a moldura com a navegação. */}
+      <Route element={<RotaProtegida />}>
+        <Route element={<Layout />}>
+          <Route path="/agenda" element={<Agenda />} />
+          <Route path="/reservar-ia" element={<ReservarComIa />} />
+          <Route path="/minhas-reservas" element={<MinhasReservas />} />
+        </Route>
+      </Route>
+
+      <Route path="/" element={<Navigate to="/agenda" replace />} />
+      <Route path="*" element={<NaoEncontrada />} />
+    </Routes>
+  );
+}
+
+export default function App() {
+  // useState garante um único QueryClient durante toda a vida do app.
+  const [queryClient] = useState(criarQueryClient);
+  return (
+    <Provedores queryClient={queryClient}>
+      <BrowserRouter>
+        <RotasDoApp />
+      </BrowserRouter>
+    </Provedores>
+  );
+}

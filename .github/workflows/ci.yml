@@ -1,5 +1,8 @@
-# CI da API: a cada push e pull request na main, sobe um PostgreSQL descartável,
-# instala as dependências, aplica as migrations, checa os tipos e roda os testes.
+# CI: a cada push e pull request na main, dois jobs independentes (rodam em paralelo):
+# - api: sobe um PostgreSQL descartável, instala as dependências, aplica as migrations,
+#   checa os tipos e roda os testes;
+# - web: instala as dependências do front, checa os tipos, roda os testes (API falsa, sem
+#   banco nem rede) e gera o build de produção.
 name: CI
 
 on:
@@ -49,6 +52,7 @@ jobs:
       DATABASE_URL: postgresql://arenapro:arenapro@localhost:5432/arenapro_test
       JWT_SECRET: segredo-ficticio-usado-somente-no-ci-0000
       JWT_EXPIRES_IN: 1h
+      CORS_ORIGIN: http://localhost:5173
 
     defaults:
       run:
@@ -91,3 +95,38 @@ jobs:
           fi
           grep -q "Os testes só podem rodar no banco arenapro_test" trava.log
           echo "OK: a trava bloqueou o banco errado"
+
+  web:
+    name: Web (tsc + testes + build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    # Os testes do front usam uma API falsa (MSW) e o VITE_API_URL fixo do vite.config.ts:
+    # não precisam de banco, de API rodando nem de segredo.
+
+    defaults:
+      run:
+        working-directory: web
+
+    steps:
+      - name: Baixa o código
+        uses: actions/checkout@v7
+
+      - name: Instala o Node 24 (com cache do npm)
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Instala as dependências (exatamente as do package-lock)
+        run: npm ci
+
+      - name: Checa os tipos (tsc)
+        run: npm run typecheck
+
+      - name: Roda os testes (Vitest + Testing Library)
+        run: npm test
+
+      - name: Gera o build de produção (vite build)
+        run: npm run build
