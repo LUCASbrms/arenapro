@@ -4,7 +4,7 @@
 
 Sistema de gestão para arenas de esportes de areia: reservas de quadra, turmas com controle de presença, planos e pagamentos simulados.
 
-> Projeto de portfólio em desenvolvimento. Hoje existe a **API** (backend). O frontend entra no roadmap.
+> Projeto de portfólio em desenvolvimento. Hoje existem a **API** (backend) e o **app do aluno** (frontend web, mobile first). As telas do dono e do professor entram no roadmap.
 
 ---
 
@@ -37,8 +37,12 @@ Em [`docs/requisitos.md`](docs/requisitos.md) estão as perguntas que eu faria a
 | Autenticação | JWT (`jsonwebtoken`) + `bcryptjs` | Token sem estado com o papel do usuário; senhas guardadas apenas como hash bcrypt (RNF01). |
 | IA | `@anthropic-ai/sdk` (Claude) | SDK oficial com structured outputs: a resposta vem no formato de um schema gerado do próprio Zod. Opcional: sem chave, a API funciona sem IA. |
 | Testes | Jest + Supertest + `@swc/jest` | Testes de integração das rotas HTTP contra um banco real; o `@swc/jest` compila o TypeScript rapidamente. |
+| Frontend | Vite + React 19 + TypeScript | Servidor de desenvolvimento rápido e build otimizado; componentes tipados com os mesmos formatos da API. |
+| Rotas e dados no front | React Router + TanStack Query | Rotas protegidas por login; o TanStack Query guarda as respostas em cache e busca de novo quando algo muda (ex.: depois de reservar). |
+| Estilo | Tailwind CSS 4 | Classes utilitárias, layout mobile first (RNF02) e paleta própria. |
+| Testes do front | Vitest + Testing Library + MSW | Testam as telas como o usuário usa (por texto e rótulo); o MSW simula a API interceptando o `fetch`. |
 | Infraestrutura | Docker + Docker Compose | Sobe o PostgreSQL (e a API) com um comando, igual em qualquer máquina (RNF03). |
-| CI | GitHub Actions | A cada push e pull request na `main`, roda migrations, checagem de tipos e testes. |
+| CI | GitHub Actions | A cada push e pull request na `main`: na API, migrations, checagem de tipos e testes; no front, checagem de tipos, testes e build. |
 
 ## O que já está pronto (semana 1)
 
@@ -177,6 +181,41 @@ npm test
 npm run typecheck
 ```
 
+## Como rodar o front (app do aluno)
+
+O front fica em `web/` (Vite + React + TypeScript) e precisa da API rodando (seção anterior).
+
+```bash
+# 1. Na API, libere a origem do front no CORS: no api/.env, adicione
+#    CORS_ORIGIN=http://localhost:5173
+#    e reinicie a API (npm run dev).
+
+# 2. Em outro terminal, na pasta web/
+cd web
+npm install
+cp .env.example .env   # VITE_API_URL=http://localhost:3333
+
+# 3. Subir o front em modo desenvolvimento
+npm run dev
+```
+
+Abra **http://localhost:5173** no navegador e entre com `aluno@arenapro.dev` / `senha123` (ou crie uma conta). Para ver como fica no celular, use o modo de dispositivo do DevTools (F12 → ícone de celular).
+
+Telas:
+- **Login e cadastro.**
+- **Agenda:** escolher quadra e dia e ver os horários livres, ocupados e de aula.
+- **Pedido com IA:** com o formulário manual quando a IA está fora do ar.
+- **Minhas reservas:** pagar e cancelar, mostrando o reembolso.
+
+Testes e checagens do front (não precisam da API nem do banco; a API é simulada com MSW):
+
+```bash
+cd web
+npm test            # Vitest + Testing Library
+npm run typecheck   # tsc
+npm run build       # build de produção em web/dist
+```
+
 ## Rotas da API
 
 | Método | Rota | Acesso | Descrição |
@@ -231,9 +270,10 @@ Sem token válido → 401. Com token de um papel sem permissão → 403.
   - [x] IA que interpreta pedidos de reserva escritos em linguagem natural (devolve uma proposta; quem reserva é o aluno, ao confirmar).
   - [x] Resumo semanal para o dono: números calculados no banco e texto escrito pela IA, com texto de template quando a IA está fora.
 - [ ] **Semana 4:** frontend e deploy
-  - Frontend.
-  - Dashboard de ocupação das quadras.
-  - Deploy.
+  - [x] App do aluno (mobile first): login e cadastro, agenda, reserva com IA (com formulário manual se a IA estiver fora), minhas reservas com pagamento e cancelamento. CORS restrito à origem do front.
+  - [ ] Telas do dono e do professor.
+  - [ ] Dashboard de ocupação das quadras.
+  - [ ] Deploy.
 
 ## Fora do escopo do MVP
 

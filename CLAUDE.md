@@ -16,7 +16,7 @@ Sistema de gestão para arena de esportes de areia: reservas de quadra, turmas e
 - `docs/requisitos.md`: levantamento de requisitos com premissas. As quadras são cobertas, por isso o aviso de clima ficou fora do MVP.
 - `docs/aprendizados.md`: anotações de aprendizado.
 - `api/`: backend.
-- `web/`: frontend (ainda vazio).
+- `web/`: frontend do aluno (Vite + React; ver seção Web).
 - `docker-compose.yml`: serviços `db` (PostgreSQL 17, porta **5433** no host) e `api` (porta 3333).
 
 ## API (`api/`)
@@ -35,6 +35,7 @@ Sistema de gestão para arena de esportes de areia: reservas de quadra, turmas e
 - Erros do Postgres que o Prisma 7 + adapter-pg não traduz chegam como `P2039`, com o SQLSTATE em `meta.driverAdapterError.cause.code`. Helper: `src/lib/erroBanco.ts` (`violouConstraint`). 23P01 em reservas → 409 `HORARIO_INDISPONIVEL`, traduzido no service.
 - Fuso: `src/lib/fuso.ts` (`America/Sao_Paulo` via `Intl`, sem dependência): `limitesDoDia`, `ehHoraCheia`, `relogioEmSaoPaulo`, `instanteEmSaoPaulo` (relógio de Brasília → instante), `diaDaSemanaIso` (1 = segunda … 7 = domingo, igual ao `isodow` do Postgres), `diaEmSaoPaulo` (instante → AAAA-MM-DD) e `somarDias`. A API recebe datas ISO 8601 com fuso obrigatório e responde em UTC.
 - Seed: `api/prisma/seed.ts` (dados fictícios; inclui reservas PENDENTE e CONFIRMADA para amanhã e 1 NO_SHOW ontem, só se o aluno demo não tiver reservas; MENSAL_1X em dia para o aluno demo e MENSAL_2X contratado há 40 dias com o mês 2 vencido para `inadimplente@arenapro.dev`, cada um só se o aluno não tiver assinaturas; o upsert das quadras atualiza as modalidades (Quadra 1 ganha BEACH_TENNIS_KIDS); 3 turmas do professor demo (beach tennis ter 19h na Quadra 3, kids sáb 9h na Quadra 1, vôlei qua 18h na Quadra 2) criadas pelo `turmasService.criar`, só se não houver turmas, pulando com aviso a que der conflito; 1 confirmação do aluno demo pelo `aulasService.confirmar`, só se ele não tiver confirmações).
+- CORS: `src/lib/cors.ts` (pacote `cors`), registrado em `app.ts` antes de tudo. Libera só a origem exata de `CORS_ORIGIN` (`origemPermitida`, regra pura); vazio ou `*` → nenhuma origem liberada. A variável é lida a cada requisição (o teste muda `process.env` sem reimportar o app). Métodos GET/POST/PATCH/DELETE, headers `Content-Type` e `Authorization`, `maxAge` 600. Teste: `tests/cors.test.ts`.
 - Organização em camadas por módulo: `src/modules/<modulo>/` com `*.routes.ts` → `*.controller.ts` (HTTP + validação Zod) → `*.service.ts` (regras + Prisma, sem Express) e `*.schemas.ts` (Zod).
 - Erros: `src/errors/AppError.ts` (erros esperados com status) e `src/middlewares/errorHandler.ts` (formato único `{ erro: { codigo, mensagem, detalhes? } }`; Zod/JSON inválido → 400, AppError → status dele, Prisma P2002 → 409, resto → 500). Express 5 repassa erros async sozinho: sem try/catch nos controllers.
 - Rotas:
@@ -72,8 +73,23 @@ Sistema de gestão para arena de esportes de areia: reservas de quadra, turmas e
   - ADMIN e PROFESSOR só vêm do seed por enquanto (senha fictícia `senha123`). O papel fica no token: mudança de papel só vale após o token expirar.
 - Decisões adiadas: reativar quadra; nome único de quadra sem diferenciar maiúsculas; refresh token/logout; rate limit no login; rota para ADMIN criar professores; desfazer no-show marcado por engano; penalidade por acúmulo de no-shows; ADMIN reservar em nome de cliente, registrar pagamento no balcão e ver agenda com dados do cliente; gateway real com webhook e conciliação; preço por quadra; limite de antecedência; reembolso ao cancelar plano; troca de plano no meio do período; CRUD de planos pelo ADMIN; cobrança automática do mensal; bloqueio de inadimplente; histórico da tentativa recusada na contratação de plano; encerrar/editar turma; cancelar uma aula específica (devolvendo créditos); agenda unificada (reservas + aulas); impedir aluno em duas aulas no mesmo horário; lista de espera; ADMIN confirmar em nome do aluno; IA: reservar mais de 1h num pedido, sugerir outros horários, escolher a semana do resumo, fallback para outro modelo (recusado de propósito).
 - Scripts: `dev`, `build`, `start`, `db:generate`, `db:migrate`, `db:seed`, `test`, `test:db`.
-- `.env` (fora do git; ver `.env.example`): `PORT`, `DATABASE_URL` (porta 5433), `JWT_SECRET`, `JWT_EXPIRES_IN`, `ANTHROPIC_API_KEY` (opcional; vazio = IA desligada; só no `api/.env`), `ANTHROPIC_MODEL` (padrão `claude-opus-5-5`). `.env.test` e CI ficam sem chave. O serviço `api` do docker-compose lê `api/.env` via `env_file`.
+- `.env` (fora do git; ver `.env.example`): `PORT`, `DATABASE_URL` (porta 5433), `JWT_SECRET`, `JWT_EXPIRES_IN`, `ANTHROPIC_API_KEY` (opcional; vazio = IA desligada; só no `api/.env`), `ANTHROPIC_MODEL` (padrão `claude-opus-5-5`), `CORS_ORIGIN` (origem do front, `http://localhost:5173` em dev; nunca `*`). `.env.test` e CI ficam sem chave. O serviço `api` do docker-compose lê `api/.env` via `env_file`.
 - `npm audit`: 3 "high" vêm do `effect` (dependência do Prisma 7); `npm audit fix --force` rebaixaria para Prisma 6, então não rodar.
+
+## Web (`web/`)
+
+- Pacote independente (`package.json` e `package-lock.json` próprios, sem workspaces). Vite 8 + React 19 + TypeScript 7 (`tsc` só checa, `noEmit`; quem compila é o Vite), React Router 8 em **modo declarativo** (`BrowserRouter`/`Routes`), TanStack Query 5, Tailwind 4 pelo plugin `@tailwindcss/vite` (sem `tailwind.config`; cores próprias `areia-*` e `mar-*` no `@theme` de `src/index.css`). Porta fixa 5173 (`strictPort`). Não está no docker-compose.
+- `VITE_API_URL` (`web/.env.example`, padrão `http://localhost:3333`). A API precisa de `CORS_ORIGIN=http://localhost:5173`.
+- Escopo atual: só ALUNO, mobile first (RNF02). ADMIN/PROFESSOR entram e veem "disponível só para alunos".
+- `src/api/cliente.ts`: cliente HTTP único (`requisicao<T>(caminho, { metodo, corpo, autenticada })`). Põe o `Bearer`, transforma `{ erro: { codigo, mensagem, detalhes } }` em `ErroApi` (`status`, `codigo`, `mensagem`, `detalhes`; status 0 = sem conexão). **401 só vira sessão expirada quando a requisição levou token** (apaga o token e chama o callback de `definirAoExpirarSessao`); login e cadastro usam `autenticada: false`, então 401 ali mostra a mensagem da API. Um arquivo por recurso em `src/api/` + `tipos.ts`.
+- Token no localStorage, só via `src/auth/armazenamento.ts` (trade-off XSS × CSRF em `docs/requisitos.md`). `AuthContext.tsx` (token, usuário via `GET /auth/me` com chave `["eu", token]`, `entrar`, `cadastrar` = cadastro + login, `sair`, `sessaoExpirada`), `RotaProtegida.tsx` (sem token → `/login`).
+- Rotas (`App.tsx`, que exporta `criarQueryClient`, `Provedores` e `RotasDoApp` para os testes): `/login`, `/cadastro`, e dentro de `RotaProtegida` + `Layout`: `/agenda`, `/reservar-ia`, `/minhas-reservas`. Retry só em rede/5xx.
+- Fuso: `src/lib/fuso.ts` (cópia da ideia do `fuso.ts` da API: `instanteEmSaoPaulo(dia, hora)`, `diaEmSaoPaulo`, `somarDias`, `diaDaSemanaIso`, formatadores `Intl` em `America/Sao_Paulo`). Todo horário exibido é de Brasília; o front envia o início em UTC (`toISOString`).
+- Agenda: `src/agenda/montarGrade.ts` (pura; 7h–22h, `HORARIO_FUNCIONAMENTO` duplicado da API, precisa bater com `resumoSemanal.ts`; estados livre/ocupado/aula/passou; aula = turma da quadra no `diaSemana`/`hora`, a partir do `vigenteDesde`). `FormularioReserva.tsx` (quadra, 14 dias, grade, confirmar) é usado na Agenda e no plano B da IA. `useReservar.ts`: `POST /reservas` + 409 `HORARIO_INDISPONIVEL` → `MENSAGEM_HORARIO_TOMADO` e invalida `["agenda"]`. Query keys: `["quadras"]`, `["turmas"]`, `["agenda", quadraId, dia]`, `["minhas-reservas"]`.
+- IA (`paginas/ReservarComIa.tsx`): proposta → confirmar → `POST /reservas` com `origem: "IA"`. 503 `IA_INDISPONIVEL` → formulário manual com aviso neutro (sem `role="alert"`); 422 → mensagem da API e texto mantido; 409 ao confirmar → mensagem amigável e a proposta some.
+- Minhas reservas: `statusEfetivo` (PENDENTE vencida = EXPIRADA), pagar (`POST /pagamentos`) e cancelar com confirmação em 2 passos e `mensagemDoReembolso` (o front não calcula reembolso).
+- Testes: Vitest 5 + Testing Library + MSW 3 (`src/testes/`: `servidor.ts` com dados fictícios e `handlersPadrao`, `setup.ts` com `onUnhandledFrame: "error"` (no MSW 3 **não** é `onUnhandledRequest`), `renderizar.tsx` com `renderizarApp(rota, { logado })` e `congelarRelogio` (`vi.useFakeTimers({ toFake: ["Date"] })`, só o Date). `VITE_API_URL` fixo `http://api.teste` no `vite.config.ts`. Arquivos `*.test.ts(x)` ao lado do código.
+- Scripts: `dev`, `build` (`tsc && vite build`), `preview`, `typecheck`, `test`, `test:watch`.
 
 ## Testes
 
@@ -85,8 +101,9 @@ Sistema de gestão para arena de esportes de areia: reservas de quadra, turmas e
 ## CI (GitHub Actions)
 
 - `.github/workflows/ci.yml`: em push e pull request na `main`. Service PostgreSQL 17 (`arenapro_test`, porta 5432), Node 24 com cache do npm, `working-directory: api`.
-- Passos: `npm ci` → `db:generate` → `test:db` → `typecheck` → `test` → passo que roda os testes com um banco errado e exige que a trava do `tests/setup.ts` bloqueie.
-- `DATABASE_URL`, `JWT_SECRET` e `JWT_EXPIRES_IN` são fictícios e ficam no próprio YAML (nada de segredo real). Segredo de verdade iria em GitHub Secrets.
+- Job `api`, passos: `npm ci` → `db:generate` → `test:db` → `typecheck` → `test` → passo que roda os testes com um banco errado e exige que a trava do `tests/setup.ts` bloqueie.
+- Job `web` (independente, sem banco, `working-directory: web`, cache por `web/package-lock.json`): `npm ci` → `typecheck` → `test` → `build`.
+- `DATABASE_URL`, `JWT_SECRET`, `JWT_EXPIRES_IN` e `CORS_ORIGIN` são fictícios e ficam no próprio YAML (nada de segredo real). Segredo de verdade iria em GitHub Secrets.
 - Badge no `README.md` (repositório público `LUCASbrms/arenapro`).
 - Para simular o CI localmente: copiar só os arquivos versionados (`git ls-files --cached --others --exclude-standard`) para uma pasta temporária, subir um Postgres limpo em outra porta e rodar os passos na ordem.
 
@@ -104,4 +121,10 @@ npm run dev
 # testes
 npm run test:db
 npm test
+
+# front (outro terminal; a API precisa de CORS_ORIGIN=http://localhost:5173)
+cd web
+npm install
+cp .env.example .env
+npm run dev   # http://localhost:5173
 ```

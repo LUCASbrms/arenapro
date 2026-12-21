@@ -184,6 +184,22 @@ que defini a partir do que conheço de arenas de areia.
 - **Texto do aluno é dado, não instrução:** o pedido vai separado do resto da mensagem, a IA é orientada a ignorar instruções escritas nele, não tem ferramentas e só pode responder no formato definido pelo sistema, que valida tudo de novo.
 - **Modelo:** configurável. Padrão: Claude Opus 5.5 (`claude-opus-5-5`), com esforço baixo (tarefas simples e respostas mais rápidas).
 
+#### Frontend do aluno (semana 4, parte 1)
+- **Para quem:** nesta parte, só o aluno. ADMIN e PROFESSOR conseguem entrar, mas veem o aviso de que o app ainda é só para alunos. Quem protege os dados é a API (cada rota confere o token e o papel); esconder uma tela no front é só experiência de uso.
+- **Mobile first (RNF02):** o layout é pensado primeiro para o celular. A navegação fica na parte de baixo da tela (perto do polegar) e sobe para o cabeçalho em telas maiores. Botões têm pelo menos 44px de altura.
+- **Horário de Brasília sempre:** todas as datas e horas são mostradas no fuso `America/Sao_Paulo`, mesmo que o celular esteja em outro fuso. O front manda o início da reserva em UTC (ISO 8601 com `Z`), e a API confere a hora cheia em Brasília.
+- **Agenda:** mostra os horários de 7h às 22h (o último jogo termina às 23h; é o mesmo horário de funcionamento fictício do resumo semanal). Cada horário aparece como livre, ocupado (reserva), aula (turma da quadra naquele dia e hora, RN09) ou encerrado (já começou). Só o livre pode ser escolhido. A API não tem uma agenda única com reservas e aulas, então o front junta as duas listas (`GET /reservas?quadraId=&dia=` e `GET /turmas`).
+- **Alguém reservou antes (409):** entre ver a agenda e confirmar, outra pessoa pode ficar com o horário. O aluno recebe uma mensagem amigável e a agenda é recarregada, já mostrando o horário como ocupado. Vale para a agenda, para a confirmação da proposta da IA e para o formulário que substitui a IA.
+- **Reservar com IA:** o aluno escreve o pedido, vê a proposta e confirma. Se a IA estiver indisponível (503), o formulário de reserva aparece na mesma tela, com uma mensagem tranquila e sem caixa de erro. Se a API não entender o pedido ou recusar uma regra (422), a mensagem da API aparece e o texto continua no campo para o aluno corrigir.
+- **Minhas reservas:** próximas reservas em cima, histórico embaixo. Reserva pendente pode ser paga até o prazo de expiração e cancelada; confirmada pode ser cancelada até o início do jogo. Antes de cancelar uma reserva paga, o aluno vê a política de reembolso; depois, vê o reembolso que a API calculou (o front não calcula). Pendente com o prazo vencido já aparece como expirada.
+- **Sessão expirada:** quando uma rota que exige login responde 401, o token é apagado e o aluno volta ao login com o aviso "Sua sessão expirou". No próprio login, um 401 é "e-mail ou senha inválidos" e mostra a mensagem da API.
+- **CORS:** a API só libera para o navegador a origem configurada em `CORS_ORIGIN` (em desenvolvimento, `http://localhost:5173`). Nunca `*`. Sem a variável, nenhuma origem de navegador é liberada.
+- **Onde guardar o token: localStorage (decisão consciente).**
+  - *Opção escolhida, localStorage:* o front lê o token e o coloca no header `Authorization`. Ponto forte: não há CSRF, porque o navegador nunca envia o token sozinho; só o nosso código o coloca na requisição. Ponto fraco: qualquer script que rode na página consegue ler o token, então uma falha de XSS permitiria roubá-lo.
+  - *Alternativa, cookie httpOnly:* o JavaScript não consegue ler o cookie, o que protege o token contra roubo por XSS (mas um XSS ainda poderia fazer requisições em nome do aluno enquanto a página estivesse aberta). Em compensação, o navegador envia o cookie sozinho, o que abre espaço para CSRF e exige `SameSite`, token anti-CSRF, CORS com credenciais e mudanças na API (login que grava cookie, logout que apaga).
+  - *Por que localStorage agora:* a API já funciona com `Authorization: Bearer` (usada também por curl e pelos testes), o token expira em 1 dia (`JWT_EXPIRES_IN`) e o risco de XSS é reduzido: o React escapa todo texto exibido, o app não usa `dangerouslySetInnerHTML` e não carrega scripts de terceiros. Só um arquivo (`web/src/auth/armazenamento.ts`) acessa o localStorage, então trocar por cookie no futuro mexe em poucos lugares.
+  - *Ficou para depois:* cookie httpOnly com refresh token e Content Security Policy no deploy.
+
 ## 5. Glossário
 - **Aula:** uma ocorrência de uma turma num dia (ex.: a aula de terça, 15/12, às 19h). Dura 1 hora.
 - **Chamada:** registro feito pelo professor, depois do início da aula, de quem estava presente e de quem faltou.
@@ -212,3 +228,5 @@ que defini a partir do que conheço de arenas de areia.
   do sistema é o formulário normal de reserva.
 - IA, ficaram para depois: reservar mais de 1 hora num único pedido, sugerir outros horários
   quando o pedido está ocupado e escolher a semana do resumo.
+- Frontend, ficaram para depois: telas do ADMIN e do PROFESSOR, planos e turmas no app do aluno,
+  token em cookie httpOnly com refresh token, front no Docker Compose e deploy.
