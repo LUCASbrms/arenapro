@@ -147,8 +147,17 @@ Dados fictícios. A senha de todos é `senha123`.
 | PROFESSOR | `professor@arenapro.dev` |
 | ALUNO | `aluno@arenapro.dev` |
 | ALUNO | `inadimplente@arenapro.dev` |
+| ALUNO | `semplano@arenapro.dev` |
+| ALUNO | `semcredito@arenapro.dev` |
 
 O seed também cria três quadras (Quadra 1, Quadra 2 e Quadra 3) e dois planos mensais: o do `aluno@arenapro.dev` está em dia, e o do `inadimplente@arenapro.dev` tem um mês vencido, para o relatório de inadimplentes não começar vazio. O catálogo de planos vem da própria migration. Há ainda três turmas do `professor@arenapro.dev` (beach tennis às terças 19h, beach tennis kids aos sábados 9h e vôlei às quartas 18h), e o `aluno@arenapro.dev` já vem confirmado na próxima aula de beach tennis.
+
+Para testar no navegador, o seed também deixa prontos:
+- `semplano@arenapro.dev`: aluna sem nenhum plano (catálogo e contratação).
+- `semcredito@arenapro.dev`: pacote de 10 aulas com as 10 já usadas (erro "sem crédito" ao confirmar uma aula).
+- A aula de beach tennis mais recente que já começou, com a inadimplente e o aluno sem crédito confirmados, para o professor fazer a chamada na hora. Para isso, o seed recua em 30 dias o `vigenteDesde` das turmas recém-criadas (senão a turma não teria nenhuma aula passada) e grava essas confirmações direto no banco: é só dado de demonstração, porque a API, com razão, não deixa confirmar uma aula que já passou do prazo.
+
+Rodar o seed de novo (`npm run db:seed`, na pasta `api/`) não duplica nada.
 
 Exemplo de login:
 
@@ -181,7 +190,7 @@ npm test
 npm run typecheck
 ```
 
-## Como rodar o front (app do aluno)
+## Como rodar o front (app do aluno e do professor)
 
 O front fica em `web/` (Vite + React + TypeScript) e precisa da API rodando (seção anterior).
 
@@ -199,13 +208,19 @@ cp .env.example .env   # VITE_API_URL=http://localhost:3333
 npm run dev
 ```
 
-Abra **http://localhost:5173** no navegador e entre com `aluno@arenapro.dev` / `senha123` (ou crie uma conta). Para ver como fica no celular, use o modo de dispositivo do DevTools (F12 → ícone de celular).
+Abra **http://localhost:5173** no navegador e entre com um dos usuários de demonstração (senha `senha123`) ou crie uma conta de aluno. Para ver como fica no celular, use o modo de dispositivo do DevTools (F12 → ícone de celular).
 
-Telas:
-- **Login e cadastro.**
-- **Agenda:** escolher quadra e dia e ver os horários livres, ocupados e de aula.
-- **Pedido com IA:** com o formulário manual quando a IA está fora do ar.
-- **Minhas reservas:** pagar e cancelar, mostrando o reembolso.
+O menu muda conforme o papel de quem entrou:
+
+| Papel | Menu | Telas |
+| --- | --- | --- |
+| ALUNO | Agenda · Reservas · Aulas · Plano | **Agenda** (quadra, dia e horários livres, ocupados e de aula; no topo, o atalho **Peça com IA**, com formulário manual quando a IA está fora do ar). **Reservas** (pagar e cancelar, mostrando o reembolso). **Aulas** (turmas por modalidade, próximas aulas com vagas, confirmar e desconfirmar presença). **Plano** (catálogo e contratação com pagamento simulado; meu plano com créditos, validade, mensalidade, pagar o mês em aberto e cancelar o mensal). |
+| PROFESSOR | Minhas turmas | **Minhas turmas** (as 2 últimas aulas e as 2 próximas de cada turma). **Chamada** (quem confirmou; a partir do início da aula, PRESENTE ou FALTOU, com correção). |
+| ADMIN | (nenhum) | Aviso de "em breve": o painel do dono é a próxima parte. |
+
+> **O menu só esconde botões; quem garante a permissão é a API.** Qualquer pessoa pode chamar a API direto (curl, Postman), então cada rota confere o token e o papel (`autenticar` + `autorizar`) e, quando precisa, o dono do recurso (ex.: só o professor da turma registra a chamada). No front, `auth/papeis.ts` e a `RotaProtegida` existem só para ninguém cair numa tela que não é para ele.
+
+Todo pagamento do app é **simulado** (gateway fictício que sempre aprova): as telas de plano avisam isso antes de contratar ou pagar.
 
 Testes e checagens do front (não precisam da API nem do banco; a API é simulada com MSW):
 
@@ -242,6 +257,7 @@ npm run build       # build de produção em web/dist
 | PATCH | `/assinaturas/:id/cancelar` | Dono do plano ou ADMIN | Cancela um plano mensal em dia: deixa de renovar e vale até o fim do mês atual, sem reembolso. |
 | POST | `/turmas` | ADMIN | Cria uma turma (`{ modalidade, professorId, quadraId, diaSemana, hora }`): horário fixo semanal de 1h que bloqueia a quadra. Capacidade de 8 alunos (6 no beach tennis kids). |
 | GET | `/turmas` | Qualquer usuário autenticado | Lista as turmas ativas (`?modalidade=` filtra). |
+| GET | `/turmas/minhas` | PROFESSOR | Lista as turmas ativas do professor logado (o professor vem do token). |
 | GET | `/turmas/:id/aulas` | Qualquer usuário autenticado | Próximas 4 aulas da turma, com vagas restantes e se o usuário já confirmou. |
 | POST | `/turmas/:id/aulas/:data/confirmacao` | ALUNO | Confirma presença na aula do dia (`AAAA-MM-DD`) até 2h antes: gasta 1 crédito do plano e ocupa 1 vaga. |
 | DELETE | `/turmas/:id/aulas/:data/confirmacao` | ALUNO | Desconfirma até 2h antes: devolve o crédito e libera a vaga. |
@@ -271,7 +287,8 @@ Sem token válido → 401. Com token de um papel sem permissão → 403.
   - [x] Resumo semanal para o dono: números calculados no banco e texto escrito pela IA, com texto de template quando a IA está fora.
 - [ ] **Semana 4:** frontend e deploy
   - [x] App do aluno (mobile first): login e cadastro, agenda, reserva com IA (com formulário manual se a IA estiver fora), minhas reservas com pagamento e cancelamento. CORS restrito à origem do front.
-  - [ ] Telas do dono e do professor.
+  - [x] Telas de planos e aulas do aluno (contratar, pagar, cancelar, confirmar presença) e chamada do professor, com menu por papel.
+  - [ ] Telas do dono.
   - [ ] Dashboard de ocupação das quadras.
   - [ ] Deploy.
 

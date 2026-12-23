@@ -1,18 +1,16 @@
 import { describe, expect, it } from "vitest";
-import type { ReservaDaAgenda, Turma } from "../api/tipos";
+import type { HorarioDaTurma, ReservaDaAgenda } from "../api/tipos";
 import { montarGrade } from "./montarGrade";
 
 // Segunda, 21/12/2026. Agora = 12:00 em Brasília (15:00 UTC).
 const DIA = "2026-12-21";
 const AGORA = new Date("2026-12-21T15:00:00.000Z");
 
-const turmaSegunda18h: Turma = {
-  id: 1,
-  modalidade: "VOLEI",
+const turmaSegunda18h: HorarioDaTurma = {
   diaSemana: 1,
   hora: 18,
   vigenteDesde: "2026-11-01T12:00:00.000Z",
-  quadra: { id: 1, nome: "Quadra 1" },
+  quadra: { id: 1 },
 };
 
 function reserva(inicio: string, fim: string): ReservaDaAgenda {

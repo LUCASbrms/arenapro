@@ -19,11 +19,12 @@ export function Login() {
 
   const login = useMutation({
     mutationFn: () => entrar(email, senha),
-    onSuccess: () => navigate("/agenda", { replace: true }),
+    // "/" leva para a tela inicial do papel (aluno: agenda; professor: minhas turmas).
+    onSuccess: () => navigate("/", { replace: true }),
   });
 
-  // Já logado (ex.: abriu /login de novo): vai direto para a agenda.
-  if (token && !login.isPending) return <Navigate to="/agenda" replace />;
+  // Já logado (ex.: abriu /login de novo): vai direto para a tela inicial.
+  if (token && !login.isPending) return <Navigate to="/" replace />;
 
   function enviar(evento: FormEvent) {
     evento.preventDefault();

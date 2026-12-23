@@ -1,15 +1,19 @@
 import { useState, type ReactNode } from "react";
-import { BrowserRouter, Navigate, Route, Routes } from "react-router";
+import { BrowserRouter, Route, Routes } from "react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ErroApi } from "./api/cliente";
 import { AuthProvider } from "./auth/AuthContext";
-import { RotaProtegida } from "./auth/RotaProtegida";
+import { IrParaInicio, RotaProtegida, SoParaPapeis } from "./auth/RotaProtegida";
 import { Layout } from "./componentes/Layout";
 import { Login } from "./paginas/Login";
 import { Cadastro } from "./paginas/Cadastro";
 import { Agenda } from "./paginas/Agenda";
 import { ReservarComIa } from "./paginas/ReservarComIa";
 import { MinhasReservas } from "./paginas/MinhasReservas";
+import { Aulas } from "./paginas/Aulas";
+import { Plano } from "./paginas/Plano";
+import { MinhasTurmas } from "./paginas/MinhasTurmas";
+import { Chamada } from "./paginas/Chamada";
 import { NaoEncontrada } from "./paginas/NaoEncontrada";
 
 // Ponto de montagem do app: o cache de dados (TanStack Query), o login (AuthProvider)
@@ -43,16 +47,26 @@ export function RotasDoApp() {
       <Route path="/login" element={<Login />} />
       <Route path="/cadastro" element={<Cadastro />} />
 
-      {/* Telas logadas: primeiro o porteiro, depois a moldura com a navegação. */}
+      {/* Telas logadas: primeiro o porteiro do login, depois a moldura com a navegação e,
+          dentro dela, o porteiro do papel. Só experiência de uso: quem garante a permissão
+          é a API (ver auth/papeis.ts). */}
       <Route element={<RotaProtegida />}>
+        <Route path="/" element={<IrParaInicio />} />
         <Route element={<Layout />}>
-          <Route path="/agenda" element={<Agenda />} />
-          <Route path="/reservar-ia" element={<ReservarComIa />} />
-          <Route path="/minhas-reservas" element={<MinhasReservas />} />
+          <Route element={<SoParaPapeis papeis={["ALUNO"]} />}>
+            <Route path="/agenda" element={<Agenda />} />
+            <Route path="/reservar-ia" element={<ReservarComIa />} />
+            <Route path="/minhas-reservas" element={<MinhasReservas />} />
+            <Route path="/aulas" element={<Aulas />} />
+            <Route path="/plano" element={<Plano />} />
+          </Route>
+          <Route element={<SoParaPapeis papeis={["PROFESSOR"]} />}>
+            <Route path="/minhas-turmas" element={<MinhasTurmas />} />
+            <Route path="/minhas-turmas/:turmaId/:data" element={<Chamada />} />
+          </Route>
         </Route>
       </Route>
 
-      <Route path="/" element={<Navigate to="/agenda" replace />} />
       <Route path="*" element={<NaoEncontrada />} />
     </Routes>
   );

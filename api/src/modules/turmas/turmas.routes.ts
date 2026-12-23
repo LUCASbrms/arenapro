@@ -11,7 +11,8 @@ turmasRoutes.use(autenticar);
 
 turmasRoutes.post("/", autorizar("ADMIN"), turmasController.criar);
 turmasRoutes.get("/", turmasController.listar); // ?modalidade=BEACH_TENNIS
-turmasRoutes.get("/:id/aulas", turmasController.listarAulas); // próximas aulas com vagas
+turmasRoutes.get("/minhas", autorizar("PROFESSOR"), turmasController.listarMinhas); // turmas do professor do token
+turmasRoutes.get("/:id/aulas",turmasController.listarAulas); // próximas aulas com vagas
 
 // "Minha confirmação nesta aula": POST cria, DELETE desfaz (a linha fica no banco como
 // DESCONFIRMADA, para o histórico; para quem usa a API, a confirmação deixou de existir).
