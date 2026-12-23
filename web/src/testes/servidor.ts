@@ -1,6 +1,6 @@
 import { http, HttpResponse } from "msw";
 import { setupServer } from "msw/node";
-import type { Quadra, Turma, Usuario } from "../api/tipos";
+import type { Assinatura, Plano, Quadra, Turma, Usuario } from "../api/tipos";
 
 // API falsa dos testes (MSW). Ela intercepta o fetch de verdade do cliente HTTP, então os
 // testes passam pelo mesmo caminho do app (URL, headers, tratamento de erro).
@@ -9,36 +9,82 @@ import type { Quadra, Turma, Usuario } from "../api/tipos";
 export const API = "http://api.teste"; // o mesmo VITE_API_URL do vite.config.ts (test.env)
 
 export const alunoFicticio: Usuario = { id: 1, nome: "Aluna Fictícia", email: "aluna@teste.dev", papel: "ALUNO" };
+export const professorFicticio: Usuario = { id: 2, nome: "Professor Fictício", email: "professor@teste.dev", papel: "PROFESSOR" };
+export const adminFicticio: Usuario = { id: 3, nome: "Admin Fictício", email: "admin@teste.dev", papel: "ADMIN" };
 
 export const quadrasFicticias: Quadra[] = [
   { id: 1, nome: "Quadra 1", modalidades: ["VOLEI", "BEACH_TENNIS_KIDS"], coberta: true, ativa: true },
   { id: 2, nome: "Quadra 2", modalidades: ["BEACH_TENNIS"], coberta: true, ativa: true },
 ];
 
-// Turma de vôlei às segundas, 18h, na Quadra 1.
+// Turma de vôlei às segundas, 18h, na Quadra 1, do professor fictício.
 export const turmasFicticias: Turma[] = [
   {
     id: 1,
     modalidade: "VOLEI",
     diaSemana: 1,
     hora: 18,
+    capacidade: 8,
     vigenteDesde: "2026-11-01T12:00:00.000Z",
     quadra: { id: 1, nome: "Quadra 1" },
+    professor: { id: 2, nome: "Professor Fictício" },
   },
 ];
+
+// O catálogo da migration (valores fictícios).
+export const planosFicticios: Plano[] = [
+  { id: 1, codigo: "AVULSO", nome: "Aula avulsa", tipo: "PACOTE", aulas: 1, validadeDias: 30, valor: "40.00" },
+  { id: 2, codigo: "MENSAL_1X", nome: "Mensal 1x por semana", tipo: "MENSAL", aulas: 4, validadeDias: null, valor: "120.00" },
+];
+
+// Mensal 1x ativo, em dia, com 3 de 4 créditos no mês (21/12/2026 a 21/01/2027).
+export const assinaturaFicticia: Assinatura = {
+  id: 10,
+  plano: { id: 2, codigo: "MENSAL_1X", nome: "Mensal 1x por semana", tipo: "MENSAL" },
+  status: "ATIVA",
+  valor: "120.00",
+  aulasPorPeriodo: 4,
+  inicio: "2026-12-21T13:00:00.000Z",
+  terminaEm: null,
+  canceladaEm: null,
+  renovaAutomaticamente: true,
+  periodoAtual: {
+    id: 100,
+    numero: 1,
+    inicio: "2026-12-21T13:00:00.000Z",
+    fim: "2027-01-21T13:00:00.000Z",
+    aulasIncluidas: 4,
+    aulasUsadas: 1,
+    saldo: 3,
+    valor: "120.00",
+    status: "PAGO",
+    venceEm: "2026-12-26T13:00:00.000Z",
+  },
+  financeiro: { situacao: "EM_DIA", mesesEmAberto: 0, valorEmAberto: "0.00", vencimentoEmAberto: null },
+};
 
 // Formato de erro da API: { erro: { codigo, mensagem } }
 export function erroDaApi(status: number, codigo: string, mensagem: string) {
   return HttpResponse.json({ erro: { codigo, mensagem } }, { status });
 }
 
-// Respostas padrão: aluno logado, duas quadras, uma turma, agenda e lista de reservas vazias.
+// Troca quem está logado (GET /auth/me) no teste atual.
+export function logadoComo(usuario: Usuario) {
+  servidor.use(http.get(`${API}/auth/me`, () => HttpResponse.json(usuario)));
+}
+
+// Respostas padrão: aluno logado, sem plano, duas quadras, uma turma sem aulas, agenda e
+// listas vazias.
 export const handlersPadrao = [
   http.get(`${API}/auth/me`, () => HttpResponse.json(alunoFicticio)),
   http.get(`${API}/quadras`, () => HttpResponse.json(quadrasFicticias)),
+  http.get(`${API}/turmas/minhas`, () => HttpResponse.json([])),
+  http.get(`${API}/turmas/:id/aulas`, () => HttpResponse.json([])),
   http.get(`${API}/turmas`, () => HttpResponse.json(turmasFicticias)),
   http.get(`${API}/reservas/minhas`, () => HttpResponse.json([])),
   http.get(`${API}/reservas`, () => HttpResponse.json([])),
+  http.get(`${API}/planos`, () => HttpResponse.json(planosFicticios)),
+  http.get(`${API}/assinaturas/minhas`, () => HttpResponse.json([])),
 ];
 
 export const servidor = setupServer(...handlersPadrao);

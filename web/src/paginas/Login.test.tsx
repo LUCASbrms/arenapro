@@ -64,14 +64,6 @@ describe("login", () => {
     expect(screen.queryByText(/sessão expirou/i)).not.toBeInTheDocument();
     expect(lerToken()).toBeNull();
   });
-
-  it("quem não é ALUNO entra, mas vê que o app é só para alunos por enquanto", async () => {
-    servidor.use(http.get(`${API}/auth/me`, () => HttpResponse.json({ ...alunoFicticio, papel: "PROFESSOR" })));
-    renderizarApp("/agenda");
-
-    expect(await screen.findByText(/disponível só para alunos/)).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "Agenda" })).not.toBeInTheDocument();
-  });
 });
 
 describe("cadastro", () => {

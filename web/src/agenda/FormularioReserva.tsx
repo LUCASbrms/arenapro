@@ -2,11 +2,13 @@ import { useState } from "react";
 import { Link } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { mensagemDoErro } from "../api/cliente";
-import { listarQuadras, listarTurmas } from "../api/quadras";
+import { listarQuadras } from "../api/quadras";
+import { listarTurmas } from "../api/turmas";
 import { listarReservasDoDia } from "../api/reservas";
-import type { Modalidade, Reserva } from "../api/tipos";
+import type { Reserva } from "../api/tipos";
 import { Aviso } from "../componentes/Aviso";
 import { Botao } from "../componentes/Botao";
+import { NOMES_MODALIDADE } from "../lib/rotulos";
 import { diaEmSaoPaulo, formatarDataHora, formatarDia, formatarHora, formatarReais, somarDias } from "../lib/fuso";
 import { montarGrade, type EstadoHorario, type Horario } from "./montarGrade";
 import { mensagemAoReservar, useReservar } from "./useReservar";
@@ -15,14 +17,6 @@ import { mensagemAoReservar, useReservar } from "./useReservar";
 // da tela da IA. Dados: GET /quadras, GET /turmas e GET /reservas?quadraId=&dia=.
 
 const DIAS_MOSTRADOS = 14;
-
-export const NOMES_MODALIDADE: Record<Modalidade, string> = {
-  VOLEI: "Vôlei",
-  FUTEVOLEI: "Futevôlei",
-  BEACH_TENNIS: "Beach tennis",
-  FUNCIONAL: "Funcional",
-  BEACH_TENNIS_KIDS: "Beach tennis kids",
-};
 
 const ROTULO_ESTADO: Record<EstadoHorario, string> = {
   livre: "Livre",
@@ -48,7 +42,7 @@ export function FormularioReserva() {
   const [reservaFeita, setReservaFeita] = useState<Reserva | null>(null);
 
   const quadras = useQuery({ queryKey: ["quadras"], queryFn: listarQuadras });
-  const turmas = useQuery({ queryKey: ["turmas"], queryFn: listarTurmas });
+  const turmas = useQuery({ queryKey: ["turmas"], queryFn: () => listarTurmas() });
   // Sem escolha ainda: a primeira quadra da lista.
   const quadraId = quadraEscolhida ?? quadras.data?.[0]?.id ?? null;
   const quadra = quadras.data?.find((q) => q.id === quadraId);

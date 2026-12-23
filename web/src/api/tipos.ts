@@ -54,19 +54,119 @@ export type ReservaCancelada = Reserva & { reembolso: Reembolso | null };
 export type Pagamento = {
   id: number;
   reservaId: number | null;
+  periodoId?: number | null; // pagamento de plano ou mensalidade
   status: "PENDENTE" | "PAGO" | "CANCELADO" | "ESTORNADO" | "ESTORNADO_PARCIAL";
   valor: string;
 };
 
-// GET /turmas (só o que a agenda precisa: a aula da turma ocupa a quadra, RN09)
+// GET /turmas e GET /turmas/minhas (professor e quadra só com id e nome)
 export type Turma = {
   id: number;
   modalidade: Modalidade;
   diaSemana: number; // 1 = segunda ... 7 = domingo
   hora: number; // relógio de Brasília
-  vigenteDesde: string;
+  capacidade: number;
+  vigenteDesde: string; // antes disso a turma não tem aula
   quadra: { id: number; nome: string };
+  professor: { id: number; nome: string };
 };
+
+// Só o que é preciso para saber quando a turma tem aula (agenda e chamada).
+export type HorarioDaTurma = Pick<Turma, "diaSemana" | "hora" | "vigenteDesde"> & { quadra: { id: number } };
+
+// GET /turmas/:id/aulas: as próximas aulas, calculadas pela API a partir da turma.
+export type AulaDaTurma = {
+  data: string; // AAAA-MM-DD de Brasília: identifica a aula junto com a turma
+  inicio: string;
+  fim: string;
+  capacidade: number;
+  vagasRestantes: number;
+  euConfirmei: boolean;
+  confirmacaoAberta: boolean; // ainda dá para confirmar/desconfirmar (até 2h antes)
+};
+
+export type StatusConfirmacao = "CONFIRMADA" | "DESCONFIRMADA" | "PRESENTE" | "FALTOU";
+
+// POST e DELETE /turmas/:id/aulas/:data/confirmacao
+export type RespostaConfirmacao = {
+  confirmacao: { id: number; turmaId: number; data: string; inicio: string; status: StatusConfirmacao };
+  saldo: number; // créditos que sobraram no período do plano
+};
+
+export type SituacaoNaChamada = "PRESENTE" | "FALTOU";
+
+// GET e PATCH /turmas/:id/aulas/:data/chamada (só os confirmados; CONFIRMADA = ainda sem chamada)
+export type AlunoNaChamada = {
+  confirmacaoId: number;
+  aluno: { id: number; nome: string };
+  status: "CONFIRMADA" | SituacaoNaChamada;
+  chamadaEm: string | null;
+};
+export type Chamada = {
+  turmaId: number;
+  data: string;
+  inicio: string;
+  fim: string;
+  capacidade: number;
+  alunos: AlunoNaChamada[];
+};
+
+// GET /planos (catálogo). validadeDias é null no mensal (renova todo mês).
+export type TipoPlano = "PACOTE" | "MENSAL";
+export type Plano = {
+  id: number;
+  codigo: "AVULSO" | "MENSAL_1X" | "MENSAL_2X" | "PACOTE_10";
+  nome: string;
+  tipo: TipoPlano;
+  aulas: number; // por mês (mensal) ou no pacote inteiro
+  validadeDias: number | null;
+  valor: string;
+};
+
+// Um ciclo de créditos do plano: [inicio, fim). id null = mês que já começou, mas o job
+// ainda não gravou (a API calcula na hora).
+export type PeriodoAssinatura = {
+  id: number | null;
+  numero: number;
+  inicio: string;
+  fim: string;
+  aulasIncluidas: number;
+  aulasUsadas: number;
+  saldo: number;
+  valor: string;
+  status: "PENDENTE" | "PAGO";
+  venceEm: string;
+};
+
+// Situação da mensalidade (só no mensal vigente). "Inadimplente" não é status gravado:
+// a API calcula na leitura.
+export type Financeiro = {
+  situacao: "EM_DIA" | "INADIMPLENTE";
+  mesesEmAberto: number;
+  valorEmAberto: string;
+  vencimentoEmAberto: string | null;
+};
+
+// GET /assinaturas/minhas (a mais recente primeiro). status já é o efetivo.
+export type Assinatura = {
+  id: number;
+  plano: Pick<Plano, "id" | "codigo" | "nome" | "tipo">;
+  status: "ATIVA" | "ENCERRADA";
+  valor: string;
+  aulasPorPeriodo: number;
+  inicio: string;
+  terminaEm: string | null; // pacote: fim da validade; mensal: null enquanto renova
+  canceladaEm: string | null;
+  renovaAutomaticamente: boolean;
+  periodoAtual: PeriodoAssinatura | null; // null se não está vigente
+  financeiro: Financeiro | null;
+};
+
+// POST /assinaturas: contrata e cobra num passo só.
+export type AssinaturaContratada = { assinatura: Assinatura; pagamento: Pagamento };
+
+// POST /assinaturas/:id/pagar
+export type MensalidadePaga = { pagamento: Pagamento; periodo: PeriodoAssinatura };
 
 // POST /ia/reservas/interpretar: só uma proposta, nada é gravado
 export type PropostaIa = {

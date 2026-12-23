@@ -1,24 +1,22 @@
 import { NavLink, Outlet } from "react-router";
 import { useAuth } from "../auth/AuthContext";
+import { LINKS_DO_PAPEL, type LinkDoMenu } from "../auth/papeis";
 
 // Moldura das telas logadas. Mobile first (RNF02): no celular a navegação fica embaixo,
 // perto do polegar; a partir de telas médias (md) ela sobe para o cabeçalho.
-
-const links = [
-  { para: "/agenda", texto: "Agenda" },
-  { para: "/reservar-ia", texto: "Pedir com IA" },
-  { para: "/minhas-reservas", texto: "Minhas reservas" },
-];
+// Os links dependem do papel (aluno ou professor). O menu só ESCONDE botões: quem garante
+// a permissão é a API (ver auth/papeis.ts).
 
 export function Layout() {
   const { usuario, sair } = useAuth();
+  const links = usuario ? LINKS_DO_PAPEL[usuario.papel] : [];
 
   return (
     <div className="min-h-dvh pb-20 md:pb-0">
       <header className="sticky top-0 z-10 border-b border-areia-200 bg-areia-50/95 backdrop-blur">
         <div className="mx-auto flex max-w-3xl items-center justify-between gap-4 px-4 py-3">
           <span className="text-lg font-bold text-mar-700">ArenaPro</span>
-          <Navegacao className="hidden md:flex" />
+          <Navegacao links={links} className="hidden md:flex" />
           <div className="flex items-center gap-3 text-sm">
             <span className="hidden text-stone-600 sm:inline">{usuario?.nome}</span>
             <button type="button" onClick={sair} className="min-h-11 font-semibold text-mar-700 hover:underline">
@@ -32,12 +30,12 @@ export function Layout() {
         <Outlet />
       </main>
 
-      <Navegacao className="fixed inset-x-0 bottom-0 flex border-t border-areia-200 bg-white md:hidden" />
+      <Navegacao links={links} className="fixed inset-x-0 bottom-0 flex border-t border-areia-200 bg-white md:hidden" />
     </div>
   );
 }
 
-function Navegacao({ className }: { className: string }) {
+function Navegacao({ links, className }: { links: LinkDoMenu[]; className: string }) {
   return (
     <nav aria-label="Principal" className={className}>
       {links.map((link) => (

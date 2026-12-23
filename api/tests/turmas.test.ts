@@ -126,6 +126,41 @@ describe("GET /turmas", () => {
   });
 });
 
+describe("GET /turmas/minhas", () => {
+  it("o professor vê só as turmas ativas dele, com professor e quadra resumidos", async () => {
+    const outroProfessor = await usuarioDoPapel("PROFESSOR");
+    const minha = await criarTurma();
+    await criarTurma({ professorId: outroProfessor.usuario.id, hora: 9 });
+    const inativa = await criarTurma({ hora: 7 });
+    await prisma.turma.update({ where: { id: inativa.body.id }, data: { ativa: false } });
+
+    const res = await request(app).get("/turmas/minhas").set(professor.header);
+    expect(res.status).toBe(200);
+    expect(res.body).toHaveLength(1);
+    expect(res.body[0]).toMatchObject({
+      id: minha.body.id,
+      professor: { id: professor.usuario.id, nome: professor.usuario.nome },
+      quadra: { id: quadra.id },
+    });
+    expect(res.body[0].professor).not.toHaveProperty("senhaHash");
+
+    const doOutro = await request(app).get("/turmas/minhas").set(outroProfessor.header);
+    expect(doOutro.body.map((t: { hora: number }) => t.hora)).toEqual([9]);
+  });
+
+  it("professor sem turmas -> lista vazia", async () => {
+    const res = await request(app).get("/turmas/minhas").set(professor.header);
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual([]);
+  });
+
+  it("ALUNO e ADMIN -> 403; sem token -> 401", async () => {
+    expect((await request(app).get("/turmas/minhas").set(aluno.header)).status).toBe(403);
+    expect((await request(app).get("/turmas/minhas").set(admin.header)).status).toBe(403);
+    expect((await request(app).get("/turmas/minhas")).status).toBe(401);
+  });
+});
+
 describe("a aula ocupa a quadra", () => {
   it("turma x turma: mesma quadra, dia e hora -> 409; outra hora ou outra quadra -> 201", async () => {
     expect((await criarTurma()).status).toBe(201);

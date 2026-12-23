@@ -21,10 +21,10 @@ export function Cadastro() {
 
   const cadastro = useMutation({
     mutationFn: () => cadastrar({ nome, email, senha }),
-    onSuccess: () => navigate("/agenda", { replace: true }),
+    onSuccess: () => navigate("/", { replace: true }),
   });
 
-  if (token && !cadastro.isPending) return <Navigate to="/agenda" replace />;
+  if (token && !cadastro.isPending) return <Navigate to="/" replace />;
 
   function enviar(evento: FormEvent) {
     evento.preventDefault();

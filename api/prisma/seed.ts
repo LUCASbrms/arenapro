@@ -3,14 +3,16 @@ import bcrypt from "bcryptjs";
 import { prisma } from "../src/lib/prisma";
 import { FUSO_ARENA, limitesDoDia } from "../src/lib/fuso";
 import { calcularExpiracao } from "../src/modules/reservas/reservas.service";
-import { fimDoPeriodo, inicioDoPeriodo } from "../src/modules/assinaturas/vigencia";
+import { fimDaValidade, fimDoPeriodo, inicioDoPeriodo } from "../src/modules/assinaturas/vigencia";
 import { vencimentoDoPeriodo } from "../src/modules/assinaturas/inadimplencia";
 import { AppError } from "../src/errors/AppError";
+import { SQLSTATE, violouConstraint } from "../src/lib/erroBanco";
 import * as turmasService from "../src/modules/turmas/turmas.service";
 import * as aulasService from "../src/modules/turmas/aulas.service";
 import { podeAlterarConfirmacao, proximasAulas } from "../src/modules/turmas/regras";
 
 const UMA_HORA = 60 * 60 * 1000;
+const UM_DIA = 24 * UMA_HORA;
 
 async function main() {
   // Senha de demonstração (dado fictício)
@@ -21,6 +23,10 @@ async function main() {
     { nome: "Professor Demo", email: "professor@arenapro.dev", papel: "PROFESSOR" as const },
     { nome: "Aluno Demo", email: "aluno@arenapro.dev", papel: "ALUNO" as const },
     { nome: "Aluna Inadimplente Demo", email: "inadimplente@arenapro.dev", papel: "ALUNO" as const },
+    // Sem nenhum plano: para testar o catálogo e a contratação no front.
+    { nome: "Aluna Sem Plano Demo", email: "semplano@arenapro.dev", papel: "ALUNO" as const },
+    // Pacote de 10 aulas com as 10 já usadas: para ver o erro "sem crédito" ao confirmar uma aula.
+    { nome: "Aluno Sem Crédito Demo", email: "semcredito@arenapro.dev", papel: "ALUNO" as const },
   ];
 
   for (const u of usuarios) {
@@ -175,11 +181,47 @@ async function main() {
     });
   }
 
+  // Aluno sem crédito: PACOTE_10 contratado há 20 dias (validade de 60), já pago, com as 10
+  // aulas usadas. Uma delas é a aula da semana passada criada mais abaixo; as outras 9 são
+  // histórico resumido (dado de demonstração: não há uma confirmação para cada uma).
+  const pacote10 = await prisma.plano.findUniqueOrThrow({ where: { codigo: "PACOTE_10" } });
+  const semCredito = await prisma.usuario.findUniqueOrThrow({ where: { email: "semcredito@arenapro.dev" } });
+  if ((await prisma.assinatura.count({ where: { alunoId: semCredito.id } })) === 0) {
+    const contratadoEm = new Date(Date.now() - 20 * UM_DIA);
+    const terminaEm = fimDaValidade(contratadoEm, pacote10.validadeDias!);
+    await prisma.assinatura.create({
+      data: {
+        alunoId: semCredito.id,
+        planoId: pacote10.id,
+        valor: pacote10.valor,
+        aulasPorPeriodo: pacote10.aulas,
+        inicio: contratadoEm,
+        terminaEm,
+        periodos: {
+          create: {
+            numero: 1,
+            inicio: contratadoEm,
+            fim: terminaEm, // pacote: o período é a validade inteira (igual ao contratar)
+            aulasIncluidas: pacote10.aulas,
+            aulasUsadas: pacote10.aulas,
+            valor: pacote10.valor,
+            status: "PAGO",
+            venceEm: vencimentoDoPeriodo(contratadoEm),
+            pagamentos: {
+              create: { valor: pacote10.valor, status: "PAGO", transacaoId: "sim_seed-5", pagoEm: contratadoEm },
+            },
+          },
+        },
+      },
+    });
+  }
+
   // Turmas fictícias do professor demo. Criadas pelo service (mesmas regras da API: capacidade
-  // pela modalidade, vigenteDesde = agora). Horários escolhidos para não bater com as reservas
-  // acima; se mesmo assim houver conflito com dados criados à mão, a turma é pulada com um aviso.
+  // pela modalidade, vigenteDesde = agora; o vigenteDesde é recuado logo abaixo). Horários
+  // escolhidos para não bater com as reservas acima; se mesmo assim houver conflito com dados
+  // criados à mão, a turma é pulada com um aviso.
+  const professor = await prisma.usuario.findUniqueOrThrow({ where: { email: "professor@arenapro.dev" } });
   if ((await prisma.turma.count()) === 0) {
-    const professor = await prisma.usuario.findUniqueOrThrow({ where: { email: "professor@arenapro.dev" } });
     const quadra3 = await prisma.quadra.findUniqueOrThrow({ where: { nome: "Quadra 3" } });
     const turmas = [
       { modalidade: "BEACH_TENNIS" as const, quadraId: quadra3.id, diaSemana: 2, hora: 19 }, // terça 19h
@@ -193,6 +235,26 @@ async function main() {
         if (!(erro instanceof AppError)) throw erro;
         console.warn(`Turma ${t.modalidade} (dia ${t.diaSemana}, ${t.hora}h) pulada: ${erro.message}`);
       }
+    }
+  }
+
+  // Com vigenteDesde = agora, a turma não tem nenhuma aula passada e a chamada só seria
+  // testável no navegador uma semana depois. Para a demonstração, o vigenteDesde das turmas do
+  // professor demo é recuado para 30 dias atrás. Só mexe nas turmas criadas há menos de 8 dias
+  // (no máximo 1 aula passada); depois do recuo elas ficam com 30 dias, então rodar o seed
+  // de novo não muda nada.
+  // O gatilho turmas_bloqueio_reserva valida o UPDATE: se houver reserva nesse horário no
+  // último mês, a turma fica como está, com um aviso.
+  const recuarPara = new Date(Date.now() - 30 * UM_DIA);
+  const turmasSemPassado = await prisma.turma.findMany({
+    where: { professorId: professor.id, vigenteDesde: { gt: new Date(Date.now() - 8 * UM_DIA) } },
+  });
+  for (const t of turmasSemPassado) {
+    try {
+      await prisma.turma.update({ where: { id: t.id }, data: { vigenteDesde: recuarPara } });
+    } catch (erro) {
+      if (!violouConstraint(erro, SQLSTATE.VIOLACAO_EXCLUSION, "turmas_conflito_com_reserva")) throw erro;
+      console.warn(`Turma ${t.id}: vigenteDesde mantido (há reserva nesse horário no último mês).`);
     }
   }
 
@@ -212,8 +274,58 @@ async function main() {
     }
   }
 
+  // Aula de beach tennis mais recente que já começou (até 7 dias atrás), com a aluna
+  // inadimplente e o aluno sem crédito confirmados: a chamada do professor demo já abre
+  // com gente para marcar.
+  //
+  // ATENÇÃO: gravação direta no banco, SÓ como dado de demonstração. Não passa pelo
+  // aulasService.confirmar de propósito: o service (com razão) recusa confirmar uma aula que já
+  // passou do prazo de 2h. Aqui gravamos o que teria acontecido se os dois tivessem confirmado
+  // a tempo (mesma ideia do helper confirmacaoNoBanco dos testes). Na API, confirmação de
+  // verdade só nasce pelo service.
+  //
+  // Idempotente: se a aula já tem linha no banco, nada é feito.
+  const beachDoProfessor = await prisma.turma.findFirst({
+    where: { professorId: professor.id, modalidade: "BEACH_TENNIS", ativa: true },
+  });
+  const agora = new Date();
+  const ultimaAula = beachDoProfessor && proximasAulas(beachDoProfessor, new Date(agora.getTime() - 7 * UM_DIA), 1)[0];
+  if (beachDoProfessor && ultimaAula && ultimaAula.inicio <= agora) {
+    const chave = { turmaId: beachDoProfessor.id, inicio: ultimaAula.inicio };
+    if (!(await prisma.aula.findUnique({ where: { turmaId_inicio: chave } }))) {
+      await prisma.$transaction(async (tx) => {
+        const aula = await tx.aula.create({ data: { ...chave, fim: ultimaAula.fim } });
+        const confirmadaEm = new Date(ultimaAula.inicio.getTime() - UM_DIA);
+
+        // Período de cada aluno que estava vigente na hora da aula.
+        const periodoNaAula = (alunoId: number) =>
+          tx.periodoAssinatura.findFirst({
+            where: { assinatura: { alunoId }, inicio: { lte: ultimaAula.inicio }, fim: { gt: ultimaAula.inicio } },
+          });
+
+        // Inadimplente: gasta 1 crédito do mês, se ainda houver.
+        const periodoInadimplente = await periodoNaAula(inadimplente.id);
+        if (periodoInadimplente && periodoInadimplente.aulasUsadas < periodoInadimplente.aulasIncluidas) {
+          await tx.periodoAssinatura.update({ where: { id: periodoInadimplente.id }, data: { aulasUsadas: { increment: 1 } } });
+          await tx.confirmacao.create({
+            data: { aulaId: aula.id, alunoId: inadimplente.id, periodoId: periodoInadimplente.id, confirmadaEm },
+          });
+        }
+
+        // Sem crédito: esta aula já está entre as 10 usadas do pacote (não incrementa de novo).
+        const periodoSemCredito = await periodoNaAula(semCredito.id);
+        if (periodoSemCredito) {
+          await tx.confirmacao.create({
+            data: { aulaId: aula.id, alunoId: semCredito.id, periodoId: periodoSemCredito.id, confirmadaEm },
+          });
+        }
+      });
+    }
+  }
+
   console.log(
-    "Seed concluído: 4 usuários, 3 quadras, reservas de exemplo (inclui 1 no-show), 2 planos mensais (1 inadimplente) e 3 turmas.",
+    "Seed concluído: 6 usuários, 3 quadras, reservas de exemplo (inclui 1 no-show), 2 planos mensais (1 inadimplente), " +
+      "1 pacote esgotado, 3 turmas e 1 aula passada com chamada aberta.",
   );
 }
 

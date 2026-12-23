@@ -80,6 +80,16 @@ export async function listar(filtro: { modalidade?: Modalidade }) {
   });
 }
 
+// Turmas ativas do professor logado (GET /turmas/minhas). O professorId vem sempre do
+// token (nunca da URL), então um professor não consegue listar as turmas de outro.
+export async function listarDoProfessor(professorId: number) {
+  return prisma.turma.findMany({
+    where: { ativa: true, professorId },
+    include: incluirResumo,
+    orderBy: [{ diaSemana: "asc" }, { hora: "asc" }, { id: "asc" }],
+  });
+}
+
 // Turma ativa ou 404. Usada aqui e pelo aulas.service.
 export async function buscarAtiva(id: number) {
   const turma = await prisma.turma.findUnique({ where: { id } });

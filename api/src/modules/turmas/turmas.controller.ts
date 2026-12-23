@@ -19,6 +19,11 @@ export async function listar(req: Request, res: Response) {
   res.json(await turmasService.listar(filtro));
 }
 
+// Só PROFESSOR (autorizar na rota): as turmas dele, pelo id do token.
+export async function listarMinhas(req: Request, res: Response) {
+  res.json(await turmasService.listarDoProfessor(req.usuario!.id));
+}
+
 export async function listarAulas(req: Request, res: Response) {
   const { id } = idParamSchema.parse(req.params);
   res.json(await turmasService.listarAulas(id, req.usuario!.id));

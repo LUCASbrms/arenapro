@@ -1,4 +1,4 @@
-import type { ReservaDaAgenda, Turma } from "../api/tipos";
+import type { HorarioDaTurma, ReservaDaAgenda } from "../api/tipos";
 import { diaDaSemanaIso, instanteEmSaoPaulo } from "../lib/fuso";
 
 // Monta os horários de um dia de uma quadra, a partir do que a API devolveu.
@@ -23,7 +23,7 @@ type Entrada = {
   quadraId: number;
   dia: string; // AAAA-MM-DD de Brasília
   reservas: ReservaDaAgenda[]; // as que ocupam o horário (a API já tira as liberadas)
-  turmas: Turma[];
+  turmas: HorarioDaTurma[];
   agora: Date;
 };
 

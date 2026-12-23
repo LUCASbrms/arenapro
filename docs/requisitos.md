@@ -200,6 +200,19 @@ que defini a partir do que conheço de arenas de areia.
   - *Por que localStorage agora:* a API já funciona com `Authorization: Bearer` (usada também por curl e pelos testes), o token expira em 1 dia (`JWT_EXPIRES_IN`) e o risco de XSS é reduzido: o React escapa todo texto exibido, o app não usa `dangerouslySetInnerHTML` e não carrega scripts de terceiros. Só um arquivo (`web/src/auth/armazenamento.ts`) acessa o localStorage, então trocar por cookie no futuro mexe em poucos lugares.
   - *Ficou para depois:* cookie httpOnly com refresh token e Content Security Policy no deploy.
 
+#### Frontend: planos, aulas e chamada (semana 4, parte 2)
+- **Menu por papel:** o aluno vê Agenda, Reservas, Aulas e Plano; o professor vê Minhas turmas; o ADMIN vê o aviso de "em breve" (o painel do dono é a parte 3). Quem abre uma tela que não é do seu papel vai para a tela inicial do próprio papel. Isso só esconde botões: quem garante a permissão é a API, rota por rota.
+- **Pedir com IA saiu do menu:** a barra de baixo do celular comporta bem 4 itens. A reserva com IA virou um atalho no topo da Agenda ("Prefere pedir em texto? Peça com IA").
+- **Pagamento simulado, sempre avisado:** antes de contratar um plano ou pagar uma mensalidade, a tela diz que o pagamento é simulado e nada é cobrado de verdade. Contratar é em 2 passos (escolher e confirmar).
+- **Catálogo só para quem não tem plano vigente:** a API aceita 1 plano ativo por aluno (409 `PLANO_JA_ATIVO`), então, com plano vigente, a tela mostra o "Meu plano" no lugar do catálogo.
+- **Meu plano:** créditos do período atual, validade (pacote: até quando vale; mensal: renova todo mês ou, se cancelado, até quando vale) e situação da mensalidade (em dia, em aberto dentro da tolerância ou atrasada). Tudo vem calculado pela API; o front só formata.
+- **Cancelar o mensal:** em 2 passos, explicando que o plano vale até o fim do mês atual, não renova e não tem reembolso. Com mensalidade em aberto, o botão fica desabilitado com o motivo ("pague antes"), seguindo a mesma regra da API (409 `MENSALIDADE_EM_ABERTO`).
+- **Confirmar presença:** as turmas aparecem por modalidade e as próximas aulas só carregam quando o aluno abre a turma. A menos de 2h da aula, o botão fica desabilitado com o motivo; aula lotada também. Sem plano, sem crédito ou com a aula depois do fim do período, a mensagem traz um atalho para a página de planos. Se a aula lotar entre ver e confirmar, a mensagem é amigável e a lista é recarregada. Em todos os casos, quem decide é a API: o front só evita cliques que já se sabe que vão dar erro.
+- **Turmas do professor:** a API ganhou `GET /turmas/minhas` (só PROFESSOR, com o professor tirado do token), no mesmo padrão de `/reservas/minhas` e `/assinaturas/minhas`. Filtrar a lista geral no front também funcionaria, mas aí quem decide o que é "minha turma" é o navegador.
+- **Escolher a aula da chamada:** o `GET /turmas/:id/aulas` só devolve aulas futuras, e a chamada só abre no início da aula. Por isso o front calcula, a partir da turma (dia da semana, hora e `vigenteDesde`), as 2 últimas aulas que já começaram e as 2 próximas. É a mesma regra da API, escrita de novo no front.
+- **Chamada antes do início:** o professor vê quem confirmou, com o aviso de que a chamada abre no horário da aula, sem botões para marcar. Depois do início, marca PRESENTE ou FALTOU e salva tudo de uma vez; pode corrigir e salvar de novo.
+- **Dados de demonstração:** o seed cria uma aluna sem plano e um aluno com o pacote esgotado, e deixa a aula de beach tennis mais recente com dois alunos confirmados, para testar a chamada na hora. Essas confirmações são gravadas direto no banco (a API não deixa confirmar uma aula que já passou do prazo); é só dado de demonstração.
+
 ## 5. Glossário
 - **Aula:** uma ocorrência de uma turma num dia (ex.: a aula de terça, 15/12, às 19h). Dura 1 hora.
 - **Chamada:** registro feito pelo professor, depois do início da aula, de quem estava presente e de quem faltou.
@@ -228,5 +241,6 @@ que defini a partir do que conheço de arenas de areia.
   do sistema é o formulário normal de reserva.
 - IA, ficaram para depois: reservar mais de 1 hora num único pedido, sugerir outros horários
   quando o pedido está ocupado e escolher a semana do resumo.
-- Frontend, ficaram para depois: telas do ADMIN e do PROFESSOR, planos e turmas no app do aluno,
-  token em cookie httpOnly com refresh token, front no Docker Compose e deploy.
+- Frontend, ficaram para depois: telas do ADMIN (parte 3), token em cookie httpOnly com refresh
+  token, front no Docker Compose e deploy. Na chamada: atualizar sozinha a tela quando a aula
+  começa (hoje é preciso recarregar) e escolher aulas mais antigas que as 2 últimas.
