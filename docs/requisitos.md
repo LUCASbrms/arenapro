@@ -70,7 +70,7 @@ que defini a partir do que conheço de arenas de areia.
 - RN09 – A aula de uma turma ocupa a quadra: não pode haver reserva no mesmo horário e quadra de uma aula, nem duas turmas no mesmo dia da semana, horário e quadra.
 - RN10 – Cada aula tem no máximo 8 alunos (6 no beach tennis kids).
 - RN11 – A IA nunca toma decisões nem calcula números: ela só extrai dados do pedido do aluno e escreve o texto do resumo. Regras, disponibilidade e números são sempre do sistema, e tudo o que a IA devolve é validado antes de ser usado.
-- RN12 – O sistema funciona sem a IA: se ela estiver desligada ou falhar, o aluno reserva pelo formulário normal e o resumo semanal sai com os mesmos números e um texto padrão.
+- RN12 – O sistema funciona sem a IA: se ela estiver desligada, falhar ou passar do limite de uso, o aluno reserva pelo formulário normal e o resumo semanal sai com os mesmos números e um texto padrão.
 
 ### Premissas registradas durante o desenvolvimento
 - **Valor da reserva:** valor fictício fixo de R$ 100,00 por hora, igual para todas as quadras e horários (coerente com a premissa de que o preço não varia por horário). O valor é copiado para a reserva no momento em que ela é criada.
@@ -172,7 +172,7 @@ que defini a partir do que conheço de arenas de areia.
   - Se o aluno citar a quadra, a proposta é para ela. Se citar só a modalidade, o sistema escolhe a primeira quadra livre que a atende. Se não citar nenhuma, a primeira quadra livre. Se nenhuma estiver livre, a proposta vem como indisponível.
   - O pedido tem no máximo 300 caracteres.
 - **Origem da reserva:** a reserva criada a partir da proposta da IA fica marcada com origem IA. É só uma informação para estatística, declarada pelo próprio app: não muda nenhuma regra, valor ou permissão.
-- **Quando a IA falha (RN12):** IA desligada (sem chave configurada), sem resposta em 10 segundos, recusa do modelo, resposta cortada por limite de tamanho ou resposta fora do formato. Na reserva, o aluno recebe o aviso de que o assistente está indisponível e usa o formulário. No resumo, os números continuam iguais e o texto vem de um modelo fixo, com a indicação de que não foi gerado pela IA.
+- **Quando a IA falha (RN12):** IA desligada (sem chave configurada), limite de uso atingido (ver "Deploy e demonstração pública"), sem resposta em 10 segundos, recusa do modelo, resposta cortada por limite de tamanho ou resposta fora do formato. Na reserva, o aluno recebe o aviso de que o assistente está indisponível e usa o formulário. No resumo, os números continuam iguais e o texto vem de um modelo fixo, com a indicação de que não foi gerado pela IA.
 - **Resumo semanal (RF08):** cobre a última semana completa, de segunda 00:00 até a segunda seguinte 00:00, no horário de Brasília. Números:
   - reservas da semana (pelo início do jogo), no total e por situação;
   - no-shows da semana;
@@ -200,7 +200,7 @@ que defini a partir do que conheço de arenas de areia.
   - *Opção escolhida, localStorage:* o front lê o token e o coloca no header `Authorization`. Ponto forte: não há CSRF, porque o navegador nunca envia o token sozinho; só o nosso código o coloca na requisição. Ponto fraco: qualquer script que rode na página consegue ler o token, então uma falha de XSS permitiria roubá-lo.
   - *Alternativa, cookie httpOnly:* o JavaScript não consegue ler o cookie, o que protege o token contra roubo por XSS (mas um XSS ainda poderia fazer requisições em nome do aluno enquanto a página estivesse aberta). Em compensação, o navegador envia o cookie sozinho, o que abre espaço para CSRF e exige `SameSite`, token anti-CSRF, CORS com credenciais e mudanças na API (login que grava cookie, logout que apaga).
   - *Por que localStorage agora:* a API já funciona com `Authorization: Bearer` (usada também por curl e pelos testes), o token expira em 1 dia (`JWT_EXPIRES_IN`) e o risco de XSS é reduzido: o React escapa todo texto exibido, o app não usa `dangerouslySetInnerHTML` e não carrega scripts de terceiros. Só um arquivo (`web/src/auth/armazenamento.ts`) acessa o localStorage, então trocar por cookie no futuro mexe em poucos lugares.
-  - *Ficou para depois:* cookie httpOnly com refresh token e Content Security Policy no deploy.
+  - *Ficou para depois:* cookie httpOnly com refresh token e Content Security Policy.
 
 #### Frontend: planos, aulas e chamada (semana 4, parte 2)
 - **Menu por papel:** o aluno vê Agenda, Reservas, Aulas e Plano; o professor vê Minhas turmas; o ADMIN ganhou o painel do dono na parte 3. Quem abre uma tela que não é do seu papel vai para a tela inicial do próprio papel. Isso só esconde botões: quem garante a permissão é a API, rota por rota.
@@ -225,6 +225,37 @@ que defini a partir do que conheço de arenas de areia.
 - **Turmas:** criar é em 2 passos (preencher e revisar), porque ainda não dá para editar nem encerrar uma turma. O formulário só oferece as modalidades que a quadra atende e as horas de funcionamento (7h às 22h). A lista de professores vem de `GET /professores` (só ADMIN, só id e nome).
 - **Mensagens de validação:** o navegador aceita "semplano@com" como e-mail, e a API não. O front passou a exigir um ponto no domínio e mostra a mensagem embaixo do campo. Quando a API recusa um campo, aparece a mensagem dele no lugar de "Dados inválidos".
 - **Dados de demonstração:** o seed enche a semana passada de reservas e deixa um jogo recém-terminado, gravados direto no banco (a API não deixa reservar no passado).
+
+#### Deploy e demonstração pública (semana 4, parte 4)
+- **Onde roda:** banco no Neon, API no Render (imagem Docker) e front na Vercel, nos planos gratuitos. O passo a passo está no README.
+- **Migrations no início do container:** a API roda `prisma migrate deploy` antes de subir o servidor. O comando de pré-deploy do Render só existe nos planos pagos. *Vantagem:* o código novo nunca atende com o banco antigo; se a migration falhar, a versão nova não sobe. *Custo:* a conferência se repete cada vez que a API acorda, e o banco precisa estar disponível nesse momento.
+- **Conexão com o banco:** uma única URL, a direta do Neon (sem pooler), porque as migrations precisam dela e uma instância da API abre poucas conexões. Usa SSL com `sslmode=verify-full`: a API recusa um certificado inválido. *Limite conhecido:* nos testes, o comando de migration usou SSL, mas aceitou um certificado autoassinado.
+- **Jobs param quando a API dorme:** no plano gratuito, a API dorme depois de 15 minutos sem uso, e as rotinas de expirar reservas, marcar realizadas e renovar planos param junto. Nada fica errado, porque as regras são calculadas pela data no momento da leitura, e as rotinas só atualizam o que está gravado:
+
+  | Leitura | Por que continua certa com as rotinas paradas |
+  |---|---|
+  | Agenda e horário livre | reserva pendente vencida não ocupa o horário |
+  | Minhas reservas | mostra o status efetivo: pendente vencida = expirada; confirmada há 24h ou mais do fim = realizada |
+  | Agenda do dono e no-show | o prazo de 24h é calculado na hora |
+  | Planos, créditos e mensalidades | o mês atual e a validade são calculados a partir da data da contratação |
+  | Inadimplentes | calcula pela data da contratação e pelo último mês pago |
+  | Resumo semanal | conta as reservas pelo status efetivo |
+
+  "Minhas reservas" e o resumo semanal foram corrigidos nesta parte: antes, devolviam o status gravado, que podia estar atrasado. Ao acordar, as rotinas rodam uma vez na hora e atualizam tudo que ficou para trás.
+- **Limite de uso da IA:** cada chamada é paga, e na demonstração qualquer visitante pode fazer uma. Passando do limite, a reserva usa o formulário manual e o resumo usa o texto automático, como em qualquer falha da IA (RN12).
+
+  | Limite | Padrão | Motivo |
+  |---|---|---|
+  | Por usuário, na última hora | 10 | dá para testar à vontade; a conta demo é dividida entre os visitantes, então um valor menor bloquearia todo mundo cedo demais |
+  | Total por dia (de Brasília), somando todos | 30 | é o que protege o custo: o limite por usuário não segura quem usa várias contas |
+
+  - *Custo estimado:* no pior caso, com a resposta no tamanho máximo permitido (4.096 tokens) e o preço do modelo padrão em dezembro/2026 (US$ 4 por milhão de tokens de entrada e US$ 20 de saída), 30 chamadas custam cerca de US$ 2,70. O uso normal deve ficar bem abaixo.
+  - *O que conta:* toda tentativa de chamar a IA, mesmo que ela falhe (um timeout também pode ser cobrado). Texto do resumo vindo do cache, pedido inválido e pedido barrado não contam.
+  - *Limites aceitos:* os contadores ficam na memória. Zeram quando a API reinicia ou dorme e valem por instância. A proteção definitiva é o limite de gasto no painel da Anthropic.
+- **Login de demonstração:** com `VITE_LOGIN_DEMO=true`, a tela de login mostra só os botões das contas fictícias (aluno, professor e dono). A senha delas é pública de propósito. Qualquer visitante pode alterar os dados.
+- **Sem cadastro na demonstração (privacidade):** a conta do dono é pública na demo, e o dono vê o nome e, nos relatórios, o e-mail dos clientes. Se o cadastro ficasse aberto, os dados de quem se cadastrasse ficariam expostos a qualquer visitante. Por isso, com `MODO_DEMO=true`, a API recusa todo cadastro (403 `CADASTRO_DESATIVADO_NA_DEMO`) antes de ler os dados enviados: nenhum dado real entra numa demo pública. A trava fica na API porque esconder o link no front não impede ninguém de chamar a rota direto.
+- **Aviso de espera no login:** depois de 5 segundos sem resposta, a tela avisa que o servidor pode estar acordando (cerca de 1 minuto).
+- **Encerramento limpo:** ao receber o pedido de parada da hospedagem, a API para as rotinas, termina as requisições em andamento, fecha o banco e sai.
 
 ## 5. Glossário
 - **Aula:** uma ocorrência de uma turma num dia (ex.: a aula de terça, 15/12, às 19h). Dura 1 hora.
@@ -257,5 +288,5 @@ que defini a partir do que conheço de arenas de areia.
 - IA, ficaram para depois: reservar mais de 1 hora num único pedido, sugerir outros horários
   quando o pedido está ocupado e escolher a semana do resumo.
 - Frontend, ficaram para depois: token em cookie httpOnly com refresh
-  token, front no Docker Compose e deploy. Na chamada: atualizar sozinha a tela quando a aula
+  token, Content Security Policy e front no Docker Compose. Na chamada: atualizar sozinha a tela quando a aula
   começa (hoje é preciso recarregar) e escolher aulas mais antigas que as 2 últimas.

@@ -30,6 +30,7 @@ export type NumerosResumoSemanal = {
 // em 503 IA_INDISPONIVEL (interpretação) ou em texto de template (resumo).
 export type MotivoFalhaIa =
   | "DESLIGADA" // sem ANTHROPIC_API_KEY
+  | "LIMITE" // passou do limite por usuário/hora ou do total do dia (limiteIa.ts)
   | "TIMEOUT" // passou de 10s
   | "RECUSA" // stop_reason "refusal"
   | "MAX_TOKENS" // stop_reason "max_tokens": a resposta veio cortada

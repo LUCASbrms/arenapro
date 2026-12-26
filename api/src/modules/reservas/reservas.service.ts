@@ -40,6 +40,14 @@ export function estaVencida(reserva: Pick<Reserva, "status" | "expiraEm">, agora
   return reserva.status === "PENDENTE" && reserva.expiraEm.getTime() <= agora.getTime();
 }
 
+// Status que a reserva tem AGORA, mesmo que o job ainda não o tenha gravado (na hospedagem
+// gratuita a API dorme e os jobs param). Função pura, usada nas leituras: um GET não escreve.
+export function statusEfetivo(reserva: Pick<Reserva, "status" | "expiraEm" | "fim">, agora: Date): StatusReserva {
+  if (estaVencida(reserva, agora)) return "EXPIRADA";
+  if (reserva.status === "CONFIRMADA" && situacaoNoShow(reserva.fim, agora) === "PRAZO_ENCERRADO") return "REALIZADA";
+  return reserva.status;
+}
+
 // Marca como EXPIRADA toda PENDENTE cujo prazo passou. É um único UPDATE condicional:
 // idempotente (rodar duas vezes não estraga nada) e seguro contra o pagamento,
 // porque, se a linha estiver travada por um pagamento em andamento, o Postgres espera
@@ -184,7 +192,8 @@ export async function listarDoCliente(clienteId: number) {
     include: { quadra: { select: { id: true, nome: true } } },
     orderBy: { inicio: "asc" },
   });
-  return reservas.map(paraResposta);
+  const agora = new Date();
+  return reservas.map((reserva) => ({ ...paraResposta(reserva), status: statusEfetivo(reserva, agora) }));
 }
 
 // Filtro das reservas que ocupam algum horário do dia (dia de Brasília). Um lugar só para as

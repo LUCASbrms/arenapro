@@ -3,7 +3,9 @@ import { Link, Navigate, useNavigate } from "react-router";
 import { useMutation } from "@tanstack/react-query";
 import { MENSAGEM_SESSAO_EXPIRADA } from "../api/cliente";
 import { useAuth } from "../auth/AuthContext";
+import { CONTAS_DEMO, loginDemoLigado } from "../auth/contasDemo";
 import { Aviso } from "../componentes/Aviso";
+import { AvisoDeEspera } from "../componentes/AvisoDeEspera";
 import { Botao } from "../componentes/Botao";
 import { Campo } from "../componentes/Campo";
 import { erroDoEmail, separarErros, temErro, type ErrosPorCampo } from "../lib/validacao";
@@ -14,6 +16,9 @@ import { TelaDeEntrada } from "./TelaDeEntrada";
 // só vale para rotas autenticadas, e o login é pública.
 // noValidate desliga o balão do navegador: ele aceitaria "semplano@com" e, para os outros
 // erros, mostraria a mensagem em outro lugar. A nossa validação põe tudo embaixo do campo.
+//
+// Demonstração pública (VITE_LOGIN_DEMO=true): no lugar do formulário e do link de cadastro,
+// só os botões das contas fictícias. O caminho é o mesmo POST /auth/login.
 export function Login() {
   const { token, entrar, sessaoExpirada } = useAuth();
   const navigate = useNavigate();
@@ -22,7 +27,7 @@ export function Login() {
   const [errosLocais, setErrosLocais] = useState<ErrosPorCampo>({});
 
   const login = useMutation({
-    mutationFn: () => entrar(email, senha),
+    mutationFn: (conta: { email: string; senha: string }) => entrar(conta.email, conta.senha),
     // "/" leva para a tela inicial do papel (aluno: agenda; professor: minhas turmas).
     onSuccess: () => navigate("/", { replace: true }),
   });
@@ -35,16 +40,41 @@ export function Login() {
     const erros = { email: erroDoEmail(email), senha: senha ? undefined : "Informe a senha." };
     setErrosLocais(erros);
     if (temErro(erros)) login.reset(); // tira da tela o erro da tentativa anterior
-    else login.mutate();
+    else login.mutate({ email, senha });
   }
 
   const { porCampo, geral } = separarErros(login.error, ["email", "senha"]);
   const erros = temErro(errosLocais) ? errosLocais : porCampo;
 
-  return (
-    <TelaDeEntrada titulo="Entrar">
+  const avisos = (
+    <>
       {sessaoExpirada && !login.error && <Aviso tipo="info">{MENSAGEM_SESSAO_EXPIRADA}</Aviso>}
       {geral && <Aviso tipo="erro">{geral}</Aviso>}
+      {login.isPending && <AvisoDeEspera />}
+    </>
+  );
+
+  if (loginDemoLigado()) {
+    return (
+      <TelaDeEntrada titulo="Entrar">
+        <Aviso tipo="info">
+          Demonstração com dados fictícios, que qualquer visitante pode alterar. Não digite dados pessoais.
+        </Aviso>
+        {avisos}
+        <div className="flex flex-col gap-3">
+          {CONTAS_DEMO.map((conta) => (
+            <Botao key={conta.email} onClick={() => login.mutate(conta)} disabled={login.isPending}>
+              {login.isPending && login.variables.email === conta.email ? "Entrando…" : conta.rotulo}
+            </Botao>
+          ))}
+        </div>
+      </TelaDeEntrada>
+    );
+  }
+
+  return (
+    <TelaDeEntrada titulo="Entrar">
+      {avisos}
 
       <form onSubmit={enviar} noValidate className="flex flex-col gap-4">
         <Campo

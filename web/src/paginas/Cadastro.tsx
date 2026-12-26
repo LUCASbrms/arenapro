@@ -12,6 +12,8 @@ import { TelaDeEntrada } from "./TelaDeEntrada";
 // As regras (nome com 2+ letras, e-mail completo, senha com 8+ caracteres) são checadas também
 // no navegador (lib/validacao.ts), só para avisar mais cedo: quem decide é a API. Se ela responder
 // 400 com detalhes, cada mensagem aparece embaixo do seu campo; 409 (e-mail já existe) vai no aviso.
+// Na demonstração pública o login esconde o link para cá, mas a rota existe: se alguém abrir pelo
+// endereço, a API responde 403 CADASTRO_DESATIVADO_NA_DEMO e a mensagem dela aparece no aviso.
 export function Cadastro() {
   const { token, cadastrar } = useAuth();
   const navigate = useNavigate();

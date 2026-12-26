@@ -8,6 +8,8 @@
     "jsx": "react-jsx",
     "strict": true,
     "noEmit": true,
+    // O vite.config.ts importa com a extensão .ts (formato que o Vite passará a exigir).
+    "allowImportingTsExtensions": true,
     "skipLibCheck": true,
     "isolatedModules": true,
     "verbatimModuleSyntax": true,

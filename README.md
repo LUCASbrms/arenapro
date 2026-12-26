@@ -42,7 +42,7 @@ Em [`docs/requisitos.md`](docs/requisitos.md) estão as perguntas que eu faria a
 | Estilo | Tailwind CSS 4 | Classes utilitárias, layout mobile first (RNF02) e paleta própria. |
 | Testes do front | Vitest + Testing Library + MSW | Testam as telas como o usuário usa (por texto e rótulo); o MSW simula a API interceptando o `fetch`. |
 | Infraestrutura | Docker + Docker Compose | Sobe o PostgreSQL (e a API) com um comando, igual em qualquer máquina (RNF03). |
-| CI | GitHub Actions | A cada push e pull request na `main`: na API, migrations, checagem de tipos e testes; no front, checagem de tipos, testes e build. |
+| CI | GitHub Actions | A cada push e pull request na `main`: na API, migrations, checagem de tipos e testes; no front, checagem de tipos, testes e build; e a imagem Docker da API é montada e sobe num banco vazio. |
 
 ## O que já está pronto (semana 1)
 
@@ -79,6 +79,10 @@ Erro de validação do Zod ou JSON malformado → 400; erros de regra de negóci
 **IA com limites claros.** A IA (SDK oficial `@anthropic-ai/sdk`, modelo configurável, padrão `claude-opus-5-5` com esforço baixo) só faz duas coisas: extrair dados de um pedido de reserva e escrever o texto do resumo semanal. Ela não tem ferramentas, responde num formato fixo (structured outputs) e tudo o que devolve é validado de novo com Zod. Regras, disponibilidade e números são do nosso código. Fica atrás da interface `ClienteIa`, no mesmo padrão do gateway de pagamento: implementação real, uma desligada (sem chave) e uma simulada (testes e CI nunca chamam a API real). Com erro, timeout de 10s, recusa ou resposta inválida, a interpretação responde `503 IA_INDISPONIVEL` (o aluno usa o formulário) e o resumo sai com um texto de template (`geradoPorIa: false`). A IA do resumo recebe só números agregados, sem nome nem e-mail de aluno.
 
 **Cache do texto da IA.** Os números do resumo são recalculados no banco a cada chamada, mas o texto da IA fica guardado em memória, com a chave formada pela semana e pelos números. Mesmos números: devolve o texto guardado, sem pagar outra chamada. Mudou um número: gera de novo. Se a IA falhar, o texto automático não é guardado, e a próxima chamada tenta a IA outra vez. Limite conhecido: o cache some quando a API reinicia e vale por instância.
+
+**Limite de uso da IA.** Cada chamada é paga, então há um limite por usuário por hora (10) e um total por dia (30), configuráveis. Passou do limite, o sistema se comporta como se a IA estivesse fora: formulário manual na reserva e texto automático no resumo. Os contadores ficam em memória, e o limite de gasto no painel da Anthropic é a proteção definitiva.
+
+**Regras que não dependem dos jobs.** Os jobs só atualizam o que está gravado. Reserva expirada, reserva realizada, mês do plano e inadimplência são calculados pela data em cada leitura, então a API pode dormir (plano gratuito) sem mostrar nada errado.
 
 **Trava de segurança dos testes.** Os testes limpam as tabelas antes de cada caso, então o `tests/setup.ts` se recusa a rodar se o `DATABASE_URL` não apontar para o banco `arenapro_test`. O CI tem um passo que roda os testes de propósito com o banco errado e só passa se a trava bloquear.
 
@@ -237,12 +241,81 @@ npm run typecheck   # tsc
 npm run build       # build de produção em web/dist
 ```
 
+## Deploy
+
+| Parte | Onde | Como |
+| --- | --- | --- |
+| Banco | [Neon](https://neon.com) | PostgreSQL 17, com SSL. A extensão `btree_gist` é criada pela própria migration. |
+| API | [Render](https://render.com) | Imagem Docker montada a partir de `api/Dockerfile`, com health check em `/health`. |
+| Front | [Vercel](https://vercel.com) | Build do Vite a partir de `web/`. |
+
+> **O primeiro acesso demora.** No plano gratuito, a API dorme depois de 15 minutos sem uso e leva cerca de 1 minuto para acordar. Depois de 5 segundos de espera, a tela de login avisa. Se aparecer erro de conexão, tente de novo em 1 minuto.
+
+> **Os dados da demonstração são fictícios e podem ser alterados por qualquer visitante.** As contas demo são compartilhadas, inclusive a do dono: reservas, turmas e quadras podem mudar entre um acesso e outro. O cadastro fica desativado (`MODO_DEMO=true`), para nenhum dado real entrar no banco. Não digite dados pessoais em nenhum campo.
+
+### Passo a passo
+
+**1. Neon (banco).** Crie um projeto com PostgreSQL 17 e copie a connection string **direta** (desligue *Connection pooling*; o endereço não pode ter `-pooler`), porque as migrations precisam dela. Troque o `sslmode=require` do final por `sslmode=verify-full`: a API passa a exigir um certificado válido de forma explícita.
+
+**2. Render (API).** Crie um *Web Service* ligado ao repositório, com runtime **Docker**, *Root Directory* `api` e *Health Check Path* `/health`. Preencha as variáveis da tabela abaixo (o `CORS_ORIGIN` fica para o passo 5). A cada deploy, o container aplica as migrations pendentes (`prisma migrate deploy`) e só então sobe o servidor. Se uma migration falhar, a versão nova não entra no ar.
+
+**3. Dados fictícios (seed).** Rode uma vez, do seu computador, depois do primeiro deploy (a imagem não leva o seed). No PowerShell, na pasta `api/`:
+
+```powershell
+$env:DATABASE_URL = "<connection string direta do Neon>"
+npm run db:seed
+Remove-Item Env:DATABASE_URL   # senão os próximos comandos continuam usando o banco do Neon
+```
+
+Rode de novo antes de mostrar o projeto: o seed preenche a "semana passada" mais recente do painel do dono sem duplicar nada. Ele não desfaz o que os visitantes mudaram.
+
+**4. Vercel (front).** Importe o repositório com *Root Directory* `web` e preset **Vite**, e preencha as variáveis abaixo. O `web/vercel.json` faz as rotas do React funcionarem ao recarregar a página. O build falha se a `VITE_API_URL` faltar.
+
+**5. Ligar os dois.** No Render, preencha `CORS_ORIGIN` com a URL da Vercel, exatamente como aparece no navegador, com `https://` e **sem barra no final**. Só essa origem é liberada: as URLs de preview da Vercel não conseguem chamar a API.
+
+### Variáveis de ambiente
+
+Os valores reais ficam só nos painéis, nunca no repositório.
+
+**API (Render)**
+
+| Variável | Obrigatória | Para que serve |
+| --- | --- | --- |
+| `DATABASE_URL` | Sim | Conexão direta com o banco (Neon), com `sslmode=verify-full`. |
+| `JWT_SECRET` | Sim | Assina os tokens de login. Valor aleatório, só deste ambiente, com no mínimo 32 caracteres (comando em [Como rodar localmente](#como-rodar-localmente)). |
+| `JWT_EXPIRES_IN` | Não | Validade do login (padrão `1d`). |
+| `CORS_ORIGIN` | Sim | URL do front na Vercel: a única origem de navegador que pode chamar a API. |
+| `MODO_DEMO` | Sim, na demo | `true` desativa o cadastro (403). Desligada por padrão. |
+| `ANTHROPIC_API_KEY` | Não | Chave da IA. Sem ela, a IA fica desligada e o resto funciona. |
+| `ANTHROPIC_MODEL` | Não | Modelo da IA (padrão `claude-opus-5-5`). |
+| `IA_LIMITE_USUARIO_HORA` | Não | Chamadas à IA por usuário por hora (padrão 10; 0 desliga). |
+| `IA_LIMITE_TOTAL_DIA` | Não | Chamadas à IA por dia, somando todos (padrão 30; 0 desliga). |
+| `PORT` | Não preencher | O Render define sozinho. |
+
+**Front (Vercel)**
+
+| Variável | Obrigatória | Para que serve |
+| --- | --- | --- |
+| `VITE_API_URL` | Sim | URL `https` da API no Render, sem barra no final. |
+| `VITE_LOGIN_DEMO` | Sim, na demo | `true` mostra só os botões das contas demo no login. Desligada por padrão. |
+
+As variáveis `VITE_*` são gravadas no JavaScript durante o build: qualquer visitante consegue lê-las (nunca ponha um segredo nelas), e mudar o valor exige um novo deploy.
+
+`MODO_DEMO` e `VITE_LOGIN_DEMO` andam juntas, mas só a primeira protege: a segunda apenas muda a tela.
+
+**Banco (Neon):** nenhuma variável; ele só fornece a `DATABASE_URL`.
+
+### Cuidados com o plano gratuito
+
+- **Não use um serviço de ping para manter a API acordada.** Os jobs consultam o banco a cada minuto enquanto a API está no ar, o que impede o Neon de dormir e pode esgotar as horas gratuitas do mês.
+- **O limite da IA fica na memória** e zera quando a API dorme ou reinicia. Configure também um limite de gasto no painel da Anthropic.
+
 ## Rotas da API
 
 | Método | Rota | Acesso | Descrição |
 | --- | --- | --- | --- |
 | GET | `/health` | Público | Verifica se a API está no ar. |
-| POST | `/auth/cadastro` | Público | Cria uma conta (sempre com papel ALUNO). |
+| POST | `/auth/cadastro` | Público | Cria uma conta (sempre com papel ALUNO). Com `MODO_DEMO=true`, responde 403. |
 | POST | `/auth/login` | Público | Autentica e devolve `{ token, usuario }`. |
 | GET | `/auth/me` | Qualquer usuário autenticado | Retorna os dados do usuário do token. |
 | GET | `/quadras` | Público | Lista as quadras ativas (`?incluirInativas=true` inclui as desativadas). |
@@ -299,7 +372,8 @@ Sem token válido → 401. Com token de um papel sem permissão → 403.
   - [x] Telas de planos e aulas do aluno (contratar, pagar, cancelar, confirmar presença) e chamada do professor, com menu por papel.
   - [x] Painel do dono: resumo da semana, inadimplentes e no-shows, agenda do dia com marcação de no-show, quadras e turmas.
   - [ ] Dashboard de ocupação das quadras.
-  - [ ] Deploy.
+  - [x] Preparação para o deploy (Neon, Render e Vercel): migrations no início do container, limite de uso da IA e login de demonstração sem cadastro.
+  - [ ] Publicar nos três serviços.
 
 ## Fora do escopo do MVP
 

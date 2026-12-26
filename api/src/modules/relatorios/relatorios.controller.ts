@@ -11,6 +11,6 @@ export async function inadimplentes(_req: Request, res: Response) {
   res.json(await relatoriosService.clientesInadimplentes());
 }
 
-export async function resumoSemanal(_req: Request, res: Response) {
-  res.json(await relatoriosService.resumoSemanal());
+export async function resumoSemanal(req: Request, res: Response) {
+  res.json(await relatoriosService.resumoSemanal(req.usuario!.id));
 }

@@ -5,6 +5,7 @@ import { clienteIa } from "./cliente";
 import { registrarFalhaIa } from "./cliente/ClienteIa";
 import { pedidoInterpretadoSchema } from "./ia.schemas";
 import { horarioDoPedido } from "./interpretacao";
+import { consumirLimiteDaIa } from "./limiteIa";
 import { montarContextoReserva } from "./prompts";
 
 // Service da IA: regras + Prisma, sem Express.
@@ -23,7 +24,7 @@ export function erroIaIndisponivel() {
   );
 }
 
-export async function interpretarReserva(texto: string, agora = new Date()) {
+export async function interpretarReserva(texto: string, usuarioId: number, agora = new Date()) {
   const quadras = await prisma.quadra.findMany({
     where: { ativa: true },
     select: { id: true, nome: true, modalidades: true },
@@ -33,9 +34,10 @@ export async function interpretarReserva(texto: string, agora = new Date()) {
     throw new AppError(422, "NENHUMA_QUADRA_ATIVA", "Não há quadras disponíveis para reserva");
   }
 
-  // 1) Pergunta à IA. Qualquer falha (desligada, timeout, recusa, corte, erro) -> 503.
+  // 1) Pergunta à IA. Qualquer falha (limite de uso, desligada, timeout, recusa, corte, erro) -> 503.
   let bruto: unknown;
   try {
+    consumirLimiteDaIa(usuarioId, agora);
     bruto = await clienteIa.interpretarPedidoDeReserva(montarContextoReserva(texto, agora, quadras));
   } catch (erro) {
     registrarFalhaIa("interpretar reserva", erro);

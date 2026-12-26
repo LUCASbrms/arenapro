@@ -1,6 +1,7 @@
-# CI: a cada push e pull request na main, dois jobs independentes (rodam em paralelo):
+# CI: a cada push e pull request na main, três jobs independentes (rodam em paralelo):
 # - api: sobe um PostgreSQL descartável, instala as dependências, aplica as migrations,
 #   checa os tipos e roda os testes;
+# - imagem: monta a imagem Docker da API (a mesma do deploy) e confere se ela sobe num banco vazio;
 # - web: instala as dependências do front, checa os tipos, roda os testes (API falsa, sem
 #   banco nem rede) e gera o build de produção.
 name: CI
@@ -95,6 +96,63 @@ jobs:
           fi
           grep -q "Os testes só podem rodar no banco arenapro_test" trava.log
           echo "OK: a trava bloqueou o banco errado"
+
+  imagem:
+    name: Imagem Docker da API
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    # Banco vazio: quem cria as tabelas é o "prisma migrate deploy" do próprio container.
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: arenapro
+          POSTGRES_PASSWORD: arenapro
+          POSTGRES_DB: arenapro_imagem
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U arenapro"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - name: Baixa o código
+        uses: actions/checkout@v7
+
+      - name: Monta a imagem
+        run: docker build -t arenapro-api ./api
+
+      # Porta 10000 (o padrão do Render) para provar que o servidor usa a PORT do ambiente.
+      # Valores fictícios, só para o CI.
+      - name: Sobe o container
+        run: >-
+          docker run -d --name api --network host
+          -e PORT=10000
+          -e DATABASE_URL=postgresql://arenapro:arenapro@localhost:5432/arenapro_imagem
+          -e JWT_SECRET=segredo-ficticio-usado-somente-no-ci-0000
+          -e MODO_DEMO=true
+          arenapro-api
+
+      # /planos lê do banco o catálogo criado pela migration: prova que as migrations rodaram.
+      - name: Confere o health check, as migrations e a trava do cadastro
+        run: |
+          curl -sS --fail --retry 30 --retry-delay 1 --retry-all-errors http://localhost:10000/health
+          curl -sS --fail http://localhost:10000/planos | grep -q MENSAL_1X
+          status=$(curl -sS -o /dev/null -w '%{http_code}' -X POST http://localhost:10000/auth/cadastro)
+          test "$status" = 403
+
+      # docker stop envia SIGTERM; código 0 = encerrou limpo (137 = precisou ser morto à força).
+      - name: Confere o encerramento
+        run: |
+          docker stop api
+          test "$(docker inspect api --format '{{.State.ExitCode}}')" = 0
+
+      - name: Mostra os logs do container se algo falhar
+        if: failure()
+        run: docker logs api
 
   web:
     name: Web (tsc + testes + build)
