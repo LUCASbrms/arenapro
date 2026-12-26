@@ -1,6 +1,6 @@
 import { http, HttpResponse } from "msw";
 import { setupServer } from "msw/node";
-import type { Assinatura, Plano, Quadra, Turma, Usuario } from "../api/tipos";
+import type { Assinatura, Plano, Quadra, ResumoSemanal, Turma, Usuario } from "../api/tipos";
 
 // API falsa dos testes (MSW). Ela intercepta o fetch de verdade do cliente HTTP, então os
 // testes passam pelo mesmo caminho do app (URL, headers, tratamento de erro).
@@ -63,9 +63,24 @@ export const assinaturaFicticia: Assinatura = {
   financeiro: { situacao: "EM_DIA", mesesEmAberto: 0, valorEmAberto: "0.00", vencimentoEmAberto: null },
 };
 
-// Formato de erro da API: { erro: { codigo, mensagem } }
-export function erroDaApi(status: number, codigo: string, mensagem: string) {
-  return HttpResponse.json({ erro: { codigo, mensagem } }, { status });
+// Semana de 14 a 20/12/2026, com o texto escrito pela IA.
+export const resumoFicticio: ResumoSemanal = {
+  periodo: { inicio: "2026-12-14T03:00:00.000Z", fim: "2026-12-21T03:00:00.000Z" },
+  numeros: {
+    periodo: { inicio: "2026-12-14", fim: "2026-12-20" },
+    reservas: { total: 32, porStatus: { PENDENTE: 0, CONFIRMADA: 0, CANCELADA: 1, NO_SHOW: 2, REALIZADA: 28, EXPIRADA: 1 } },
+    ocupacao: { horasOcupadas: 33, horasDisponiveis: 336, percentual: 9.8, horarioFuncionamento: "07:00-23:00" },
+    noShows: 2,
+    receita: { reservas: "3100.00", mensalidades: "120.00", reembolsos: "50.00", liquida: "3170.00" },
+    inadimplentes: { quantidade: 1, valorEmAberto: "200.00" },
+  },
+  texto: "Semana movimentada, com dois no-shows.",
+  geradoPorIa: true,
+};
+
+// Formato de erro da API: { erro: { codigo, mensagem, detalhes? } }
+export function erroDaApi(status: number, codigo: string, mensagem: string, detalhes?: { campo: string; mensagem: string }[]) {
+  return HttpResponse.json({ erro: { codigo, mensagem, detalhes } }, { status });
 }
 
 // Troca quem está logado (GET /auth/me) no teste atual.
@@ -85,6 +100,12 @@ export const handlersPadrao = [
   http.get(`${API}/reservas`, () => HttpResponse.json([])),
   http.get(`${API}/planos`, () => HttpResponse.json(planosFicticios)),
   http.get(`${API}/assinaturas/minhas`, () => HttpResponse.json([])),
+  // Painel do ADMIN
+  http.get(`${API}/reservas/agenda`, () => HttpResponse.json([])),
+  http.get(`${API}/professores`, () => HttpResponse.json([{ id: 2, nome: "Professor Fictício" }])),
+  http.get(`${API}/relatorios/resumo-semanal`, () => HttpResponse.json(resumoFicticio)),
+  http.get(`${API}/relatorios/inadimplentes`, () => HttpResponse.json([])),
+  http.get(`${API}/relatorios/no-shows`, () => HttpResponse.json([])),
 ];
 
 export const servidor = setupServer(...handlersPadrao);

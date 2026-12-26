@@ -36,4 +36,9 @@ export const listarPorQuadraEDiaQuerySchema = z.object({
   dia: z.iso.date({ error: "dia deve estar no formato AAAA-MM-DD" }),
 });
 
+// GET /reservas/agenda?dia=2026-12-10 (só ADMIN): todas as quadras, então só o dia.
+export const agendaDoDiaQuerySchema = z.object({
+  dia: z.iso.date({ error: "dia deve estar no formato AAAA-MM-DD" }),
+});
+
 export type CriarReservaDTO = z.infer<typeof criarReservaSchema>;

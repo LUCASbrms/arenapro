@@ -5,6 +5,7 @@ import { clienteIa } from "../src/modules/ia/cliente";
 import { ErroIa, type NumerosResumoSemanal } from "../src/modules/ia/cliente/ClienteIa";
 import { DesligadaClienteIa } from "../src/modules/ia/cliente/DesligadaClienteIa";
 import { semanaAnterior, textoDeTemplate } from "../src/modules/relatorios/resumoSemanal";
+import { limparCacheDoResumo } from "../src/modules/relatorios/cacheResumo";
 import { instanteEmSaoPaulo, somarDias } from "../src/lib/fuso";
 import { headerDoPapel, usuarioDoPapel } from "./helpers/auth";
 import { assinaturaNoBanco, mesesAtras } from "./helpers/assinaturas";
@@ -53,6 +54,7 @@ let valorMensal1x: string;
 let valorMensal2x: string;
 
 beforeEach(async () => {
+  limparCacheDoResumo(); // o cache vive na memória do processo: um teste não pode ver o texto do outro
   jest.spyOn(console, "warn").mockImplementation(() => {});
   admin = await headerDoPapel("ADMIN");
   aluno = await usuarioDoPapel("ALUNO");
@@ -168,6 +170,52 @@ describe("GET /relatorios/resumo-semanal", () => {
     expect(res.body.geradoPorIa).toBe(false);
     expect(res.body.texto).toBe(textoDeTemplate(res.body.numeros));
     expect(res.body.numeros.reservas.total).toBe(3);
+  });
+
+  describe("cache do texto da IA", () => {
+    it("mesma semana e mesmos números: a segunda chamada não chama a IA", async () => {
+      const espiao = jest.spyOn(clienteIa, "escreverResumoSemanal").mockResolvedValue({ texto: "Texto da IA." });
+
+      const primeira = await request(app).get(ROTA).set(admin);
+      const segunda = await request(app).get(ROTA).set(admin);
+
+      expect(espiao).toHaveBeenCalledTimes(1);
+      expect(segunda.body).toEqual(primeira.body);
+      expect(segunda.body).toMatchObject({ texto: "Texto da IA.", geradoPorIa: true });
+    });
+
+    it("se um número muda, chama a IA de novo com os números novos", async () => {
+      const espiao = jest
+        .spyOn(clienteIa, "escreverResumoSemanal")
+        .mockResolvedValueOnce({ texto: "Três reservas." })
+        .mockResolvedValueOnce({ texto: "Quatro reservas." });
+      await request(app).get(ROTA).set(admin);
+
+      const quadra = await prisma.quadra.findFirstOrThrow();
+      await reservaPaga(quadra.id, aluno.usuario.id, naSemana(3, 19), "REALIZADA");
+      const res = await request(app).get(ROTA).set(admin);
+
+      expect(espiao).toHaveBeenCalledTimes(2);
+      expect(res.body.numeros.reservas.total).toBe(4);
+      expect(res.body.texto).toBe("Quatro reservas.");
+    });
+
+    it.each([
+      ["erro da IA", () => Promise.reject(new ErroIa("TIMEOUT", "x"))],
+      ["resposta inválida", () => Promise.resolve({ texto: "" })],
+    ])("falha não fica guardada (%s): a próxima chamada tenta a IA de novo", async (_caso, falha) => {
+      const espiao = jest
+        .spyOn(clienteIa, "escreverResumoSemanal")
+        .mockImplementationOnce(falha)
+        .mockResolvedValueOnce({ texto: "Agora a IA respondeu." });
+
+      const primeira = await request(app).get(ROTA).set(admin);
+      const segunda = await request(app).get(ROTA).set(admin);
+
+      expect(primeira.body.geradoPorIa).toBe(false);
+      expect(segunda.body).toMatchObject({ texto: "Agora a IA respondeu.", geradoPorIa: true });
+      expect(espiao).toHaveBeenCalledTimes(2);
+    });
   });
 
   it("401 sem token e 403 para ALUNO e PROFESSOR, sem chamar a IA", async () => {

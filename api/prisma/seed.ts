@@ -1,8 +1,11 @@
 import "dotenv/config";
 import bcrypt from "bcryptjs";
 import { prisma } from "../src/lib/prisma";
-import { FUSO_ARENA, limitesDoDia } from "../src/lib/fuso";
+import type { Prisma, StatusReserva } from "../src/generated/prisma/client";
+import { FUSO_ARENA, diaEmSaoPaulo, instanteEmSaoPaulo, limitesDoDia, relogioEmSaoPaulo, somarDias } from "../src/lib/fuso";
 import { calcularExpiracao } from "../src/modules/reservas/reservas.service";
+import { limiteParaRealizar } from "../src/modules/reservas/finalizacao";
+import { HORARIO_FUNCIONAMENTO, semanaAnterior } from "../src/modules/relatorios/resumoSemanal";
 import { fimDaValidade, fimDoPeriodo, inicioDoPeriodo } from "../src/modules/assinaturas/vigencia";
 import { vencimentoDoPeriodo } from "../src/modules/assinaturas/inadimplencia";
 import { AppError } from "../src/errors/AppError";
@@ -27,6 +30,9 @@ async function main() {
     { nome: "Aluna Sem Plano Demo", email: "semplano@arenapro.dev", papel: "ALUNO" as const },
     // Pacote de 10 aulas com as 10 já usadas: para ver o erro "sem crédito" ao confirmar uma aula.
     { nome: "Aluno Sem Crédito Demo", email: "semcredito@arenapro.dev", papel: "ALUNO" as const },
+    // Clientes das reservas da semana passada (painel do ADMIN, ver semearSemanaPassada).
+    { nome: "Cliente Frequente Demo", email: "frequente@arenapro.dev", papel: "ALUNO" as const },
+    { nome: "Cliente Faltoso Demo", email: "faltoso@arenapro.dev", papel: "ALUNO" as const },
   ];
 
   for (const u of usuarios) {
@@ -323,10 +329,178 @@ async function main() {
     }
   }
 
+  await semearSemanaPassada();
+
   console.log(
-    "Seed concluído: 6 usuários, 3 quadras, reservas de exemplo (inclui 1 no-show), 2 planos mensais (1 inadimplente), " +
+    "Seed concluído: 8 usuários, 3 quadras, reservas de exemplo (inclui a semana passada, no-shows e 1 jogo recém-terminado), 3 planos mensais (1 inadimplente), " +
       "1 pacote esgotado, 3 turmas e 1 aula passada com chamada aberta.",
   );
+}
+
+// Dados para o painel do dono (ADMIN): a semana passada cheia de reservas e um jogo que acabou
+// de terminar. São de dois clientes fictícios próprios, para não encher o "Minhas reservas"
+// do aluno demo.
+//
+// ATENÇÃO: gravação direta no banco, SÓ como demonstração (a API, com razão, não deixa
+// reservar no passado). As constraints e os gatilhos do banco continuam valendo: um horário já
+// ocupado por dados criados à mão é pulado com um aviso.
+//
+// Rodar de novo na mesma semana não cria nada; numa semana nova, preenche a nova "semana passada".
+async function semearSemanaPassada() {
+  const agora = new Date();
+  const semana = semanaAnterior(agora);
+  const frequente = await prisma.usuario.findUniqueOrThrow({ where: { email: "frequente@arenapro.dev" } });
+  const faltoso = await prisma.usuario.findUniqueOrThrow({ where: { email: "faltoso@arenapro.dev" } });
+  const clientes = { in: [frequente.id, faltoso.id] };
+  const [quadra1, quadra2, quadra3] = await Promise.all(
+    ["Quadra 1", "Quadra 2", "Quadra 3"].map((nome) => prisma.quadra.findUniqueOrThrow({ where: { nome } })),
+  );
+
+  // Instante de um dia (AAAA-MM-DD) e hora no relógio de Brasília.
+  const as = (dia: string, hora: number) => {
+    const [ano, mes, d] = dia.split("-").map(Number);
+    return instanteEmSaoPaulo(ano, mes, d, hora);
+  };
+  // d = 0 é a segunda da semana passada, 6 é o domingo.
+  const naSemana = (d: number, hora: number) => as(somarDias(semana.primeiroDia, d), hora);
+
+  // Grava a reserva com o pagamento. Devolve false se o horário já estiver ocupado.
+  async function gravar(
+    quadraId: number,
+    clienteId: number,
+    inicio: Date,
+    status: StatusReserva,
+    pagamento?: Prisma.PagamentoCreateWithoutReservaInput,
+  ) {
+    try {
+      await prisma.reserva.create({
+        data: {
+          quadraId,
+          clienteId,
+          inicio,
+          fim: new Date(inicio.getTime() + UMA_HORA),
+          valor: "100.00",
+          status,
+          expiraEm: inicio,
+          pagamentos: pagamento && { create: pagamento },
+        },
+      });
+      return true;
+    } catch (erro) {
+      const ocupado =
+        violouConstraint(erro, SQLSTATE.VIOLACAO_EXCLUSION, "reservas_sem_sobreposicao") ||
+        violouConstraint(erro, SQLSTATE.VIOLACAO_EXCLUSION, "reservas_conflito_com_turma");
+      if (!ocupado) throw erro;
+      return false;
+    }
+  }
+  // Pago 6h antes do jogo, pelo gateway simulado. O id leva o horário e a quadra: único.
+  const pago = (inicio: Date, quadraId: number) => ({
+    valor: "100.00",
+    status: "PAGO" as const,
+    transacaoId: `sim_seed-${inicio.toISOString()}-q${quadraId}`,
+    pagoEm: new Date(inicio.getTime() - 6 * UMA_HORA),
+  });
+
+  const jaTem = await prisma.reserva.count({
+    where: { clienteId: clientes, inicio: { gte: semana.inicio, lt: semana.fim } },
+  });
+  if (jaTem === 0) {
+    // 30 jogos pagos: 4 por dia à noite nas quadras 1 e 2, mais 2 na quadra 3. Os horários
+    // não batem com os das turmas do seed (ter 19h Q3, qua 18h Q2, sáb 9h Q1).
+    const jogos = [0, 1, 2, 3, 4, 5, 6].flatMap((d) => [
+      { d, hora: 18, quadraId: quadra1.id },
+      { d, hora: 20, quadraId: quadra1.id },
+      { d, hora: 19, quadraId: quadra2.id },
+      { d, hora: 20, quadraId: quadra2.id },
+    ]);
+    jogos.push({ d: 0, hora: 20, quadraId: quadra3.id }, { d: 4, hora: 20, quadraId: quadra3.id });
+
+    let pulados = 0;
+    for (const jogo of jogos) {
+      const inicio = naSemana(jogo.d, jogo.hora);
+      const fim = new Date(inicio.getTime() + UMA_HORA);
+      // O cliente faltoso não apareceu nos jogos da quadra 3; os outros aconteceram.
+      const faltou = jogo.quadraId === quadra3.id;
+      // Seed rodado numa segunda: o jogo de domingo à noite ainda está no prazo do no-show.
+      const realizado = fim <= limiteParaRealizar(agora) ? "REALIZADA" : "CONFIRMADA";
+      const gravou = await gravar(
+        jogo.quadraId,
+        faltou ? faltoso.id : frequente.id,
+        inicio,
+        faltou ? "NO_SHOW" : realizado,
+        pago(inicio, jogo.quadraId),
+      );
+      if (!gravou) pulados++;
+    }
+
+    // Sábado 20h: paga um dia antes e cancelada 12h antes do jogo -> 50% de reembolso.
+    const cancelada = naSemana(5, 20);
+    await gravar(quadra3.id, frequente.id, cancelada, "CANCELADA", {
+      ...pago(cancelada, quadra3.id),
+      status: "ESTORNADO_PARCIAL",
+      pagoEm: new Date(cancelada.getTime() - UM_DIA),
+      estornadoEm: new Date(cancelada.getTime() - 12 * UMA_HORA),
+      valorReembolsado: "50.00",
+    });
+    // Domingo 10h: ninguém pagou, expirou.
+    await gravar(quadra3.id, faltoso.id, naSemana(6, 10), "EXPIRADA");
+
+    if (pulados > 0) console.warn(`Semana passada: ${pulados} reserva(s) pulada(s) (horário já ocupado).`);
+  }
+
+  // Mensalidade paga na semana passada (quarta, 10h), para a receita não ser só de reservas.
+  if ((await prisma.assinatura.count({ where: { alunoId: frequente.id } })) === 0) {
+    const mensal = await prisma.plano.findUniqueOrThrow({ where: { codigo: "MENSAL_1X" } });
+    const inicio = naSemana(2, 10);
+    await prisma.assinatura.create({
+      data: {
+        alunoId: frequente.id,
+        planoId: mensal.id,
+        valor: mensal.valor,
+        aulasPorPeriodo: mensal.aulas,
+        inicio,
+        periodos: {
+          create: {
+            numero: 1,
+            inicio,
+            fim: fimDoPeriodo(inicio, 1),
+            aulasIncluidas: mensal.aulas,
+            valor: mensal.valor,
+            status: "PAGO",
+            venceEm: vencimentoDoPeriodo(inicio),
+            pagamentos: {
+              create: { valor: mensal.valor, status: "PAGO", transacaoId: "sim_seed-6", pagoEm: inicio },
+            },
+          },
+        },
+      },
+    });
+  }
+
+  // Um jogo CONFIRMADO que acabou de terminar, para testar o botão de no-show na agenda do
+  // ADMIN. Só se não houver outro (ainda CONFIRMADO ou já marcado) nas últimas 24h.
+  const recentes = await prisma.reserva.count({
+    where: {
+      clienteId: clientes,
+      status: { in: ["CONFIRMADA", "NO_SHOW"] },
+      fim: { gt: limiteParaRealizar(agora), lte: agora },
+    },
+  });
+  if (recentes === 0) {
+    // Última hora cheia que já terminou dentro do funcionamento (de madrugada: ontem, 22h às 23h).
+    const hoje = diaEmSaoPaulo(agora);
+    const { hora } = relogioEmSaoPaulo(agora);
+    const inicio = hora > HORARIO_FUNCIONAMENTO.abre
+      ? as(hoje, hora - 1)
+      : as(somarDias(hoje, -1), HORARIO_FUNCIONAMENTO.fecha - 1);
+    let gravou = false;
+    for (const quadra of [quadra3, quadra2, quadra1]) {
+      gravou = await gravar(quadra.id, faltoso.id, inicio, "CONFIRMADA", pago(inicio, quadra.id));
+      if (gravou) break;
+    }
+    if (!gravou) console.warn("Jogo recém-terminado pulado: todas as quadras ocupadas nesse horário.");
+  }
 }
 
 main()

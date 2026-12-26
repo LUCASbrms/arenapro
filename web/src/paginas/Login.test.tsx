@@ -40,6 +40,47 @@ describe("login", () => {
     expect(screen.getByLabelText("E-mail")).toHaveValue("aluna@teste.dev");
   });
 
+  it("e-mail sem ponto no domínio (semplano@com): avisa embaixo do campo e NÃO chama a API", async () => {
+    let chamadas = 0;
+    servidor.use(
+      http.post(`${API}/auth/login`, () => {
+        chamadas++;
+        return HttpResponse.json({ token: "x", usuario: alunoFicticio });
+      }),
+    );
+    const { usuario } = renderizarApp("/login", { logado: false });
+
+    await usuario.type(screen.getByLabelText("E-mail"), "semplano@com");
+    await usuario.type(screen.getByLabelText("Senha"), "senha-ficticia");
+    await usuario.click(screen.getByRole("button", { name: "Entrar" }));
+
+    const campo = screen.getByLabelText("E-mail");
+    expect(campo).toBeInvalid();
+    expect(campo).toHaveAccessibleDescription(/E-mail inválido/); // ligado ao campo, não solto na tela
+    expect(chamadas).toBe(0);
+
+    // Corrigiu: o erro some e o login segue.
+    await usuario.type(campo, ".br");
+    await usuario.click(screen.getByRole("button", { name: "Entrar" }));
+    expect(await screen.findByRole("heading", { name: "Agenda" })).toBeInTheDocument();
+    expect(chamadas).toBe(1);
+  });
+
+  it("a API devolve detalhes de validação: mostra a mensagem do campo, não 'Dados inválidos'", async () => {
+    servidor.use(
+      http.post(`${API}/auth/login`, () => erroDaApi(400, "VALIDACAO", "Dados inválidos", [{ campo: "email", mensagem: "email inválido" }])),
+    );
+    const { usuario } = renderizarApp("/login", { logado: false });
+
+    await usuario.type(screen.getByLabelText("E-mail"), "aluna..x@teste.dev"); // passa aqui, a API recusa
+    await usuario.type(screen.getByLabelText("Senha"), "senha-ficticia");
+    await usuario.click(screen.getByRole("button", { name: "Entrar" }));
+
+    expect(await screen.findByText("Email inválido")).toBeInTheDocument();
+    expect(screen.getByLabelText("E-mail")).toHaveAccessibleDescription("Email inválido");
+    expect(screen.queryByText("Dados inválidos")).not.toBeInTheDocument();
+  });
+
   it("sem login, uma tela protegida manda para o login", async () => {
     renderizarApp("/minhas-reservas", { logado: false });
 
@@ -67,6 +108,43 @@ describe("login", () => {
 });
 
 describe("cadastro", () => {
+  it("campos inválidos: uma mensagem embaixo de cada um, sem chamar a API", async () => {
+    // Sem handler para POST /auth/cadastro: se a tela chamasse a API, o teste falharia.
+    const { usuario } = renderizarApp("/cadastro", { logado: false });
+
+    await usuario.type(screen.getByLabelText("Nome"), "A");
+    await usuario.type(screen.getByLabelText("E-mail"), "semplano@com");
+    await usuario.type(screen.getByLabelText(/Senha/), "curta");
+    await usuario.click(screen.getByRole("button", { name: "Criar conta" }));
+
+    expect(screen.getByLabelText("Nome")).toHaveAccessibleDescription(/pelo menos 2 letras/);
+    expect(screen.getByLabelText("E-mail")).toHaveAccessibleDescription(/E-mail inválido/);
+    expect(screen.getByLabelText(/Senha/)).toHaveAccessibleDescription(/pelo menos 8 caracteres/);
+  });
+
+  it("detalhes da API vão para o campo; e-mail já usado (409) vai para o aviso geral", async () => {
+    servidor.use(
+      http.post(
+        `${API}/auth/cadastro`,
+        () => erroDaApi(400, "VALIDACAO", "Dados inválidos", [{ campo: "senha", mensagem: "senha muito longa" }]),
+        { once: true },
+      ),
+      http.post(`${API}/auth/cadastro`, () => erroDaApi(409, "EMAIL_EM_USO", "Já existe uma conta com este e-mail")),
+    );
+    const { usuario } = renderizarApp("/cadastro", { logado: false });
+    await usuario.type(screen.getByLabelText("Nome"), "Aluna Fictícia");
+    await usuario.type(screen.getByLabelText("E-mail"), "aluna@teste.dev");
+    await usuario.type(screen.getByLabelText(/Senha/), "senha-ficticia");
+
+    await usuario.click(screen.getByRole("button", { name: "Criar conta" }));
+    expect(await screen.findByText("Senha muito longa")).toBeInTheDocument();
+    expect(screen.queryByText("Dados inválidos")).not.toBeInTheDocument();
+
+    await usuario.click(screen.getByRole("button", { name: "Criar conta" }));
+    expect(await screen.findByText("Já existe uma conta com este e-mail")).toBeInTheDocument();
+    expect(screen.queryByText("Senha muito longa")).not.toBeInTheDocument();
+  });
+
   it("cria a conta e já entra", async () => {
     servidor.use(
       http.post(`${API}/auth/cadastro`, () => HttpResponse.json(alunoFicticio, { status: 201 })),

@@ -187,6 +187,21 @@ export async function listarDoCliente(clienteId: number) {
   return reservas.map(paraResposta);
 }
 
+// Filtro das reservas que ocupam algum horário do dia (dia de Brasília). Um lugar só para as
+// duas agendas (a de todos e a do ADMIN) seguirem a mesma regra.
+function queOcupamODia(dia: string, agora: Date) {
+  const limites = limitesDoDia(dia);
+  return {
+    status: { notIn: STATUS_QUE_LIBERAM_HORARIO },
+    // PENDENTE vencida já não ocupa o horário, mesmo que o job ainda não a tenha
+    // marcado como EXPIRADA. Filtra na consulta: um GET não escreve no banco.
+    NOT: { status: "PENDENTE", expiraEm: { lte: agora } },
+    // Sobreposição com o dia: começa antes do fim do dia E termina depois do início.
+    inicio: { lt: limites.fim },
+    fim: { gt: limites.inicio },
+  } satisfies Prisma.ReservaWhereInput;
+}
+
 // Agenda de uma quadra em um dia (horário de Brasília). Só as reservas que
 // ocupam o horário, e sem dados do cliente: qualquer usuário logado pode ver.
 export async function listarPorQuadraEDia(quadraId: number, dia: string) {
@@ -195,20 +210,40 @@ export async function listarPorQuadraEDia(quadraId: number, dia: string) {
     throw new AppError(404, "QUADRA_NAO_ENCONTRADA", `Quadra ${quadraId} não encontrada`);
   }
 
-  const limites = limitesDoDia(dia);
   return prisma.reserva.findMany({
-    where: {
-      quadraId,
-      status: { notIn: STATUS_QUE_LIBERAM_HORARIO },
-      // PENDENTE vencida já não ocupa o horário, mesmo que o job ainda não a tenha
-      // marcado como EXPIRADA. Filtra na consulta: um GET não escreve no banco.
-      NOT: { status: "PENDENTE", expiraEm: { lte: new Date() } },
-      // Sobreposição com o dia: começa antes do fim do dia E termina depois do início.
-      inicio: { lt: limites.fim },
-      fim: { gt: limites.inicio },
-    },
+    where: { quadraId, ...queOcupamODia(dia, new Date()) },
     select: { id: true, quadraId: true, inicio: true, fim: true, status: true },
     orderBy: { inicio: "asc" },
+  });
+}
+
+// Agenda do dia de TODAS as quadras, só para o ADMIN (autorizar na rota). Do cliente vai
+// apenas id e nome: é o que o dono precisa para saber quem jogou (e-mail e senha ficam fora).
+// podeMarcarNoShow é calculado aqui, com a mesma regra do PATCH /reservas/:id/no-show, para o
+// front não copiar o prazo de 24h. É só um retrato do momento: quem decide é o PATCH.
+export async function agendaDoDia(dia: string, agora = new Date()) {
+  const reservas = await prisma.reserva.findMany({
+    where: queOcupamODia(dia, agora),
+    select: {
+      id: true,
+      inicio: true,
+      fim: true,
+      status: true,
+      quadra: { select: { id: true, nome: true } },
+      cliente: { select: { id: true, nome: true } },
+    },
+    orderBy: [{ inicio: "asc" }, { quadra: { nome: "asc" } }],
+  });
+
+  return reservas.map((reserva) => {
+    const situacao = reserva.status === "CONFIRMADA" ? situacaoNoShow(reserva.fim, agora) : null;
+    return {
+      ...reserva,
+      // CONFIRMADA com 24h ou mais do fim já é REALIZADA, mesmo que o job ainda não tenha
+      // gravado. Só muda a resposta: um GET não escreve no banco.
+      status: situacao === "PRAZO_ENCERRADO" ? ("REALIZADA" as const) : reserva.status,
+      podeMarcarNoShow: situacao === "JANELA_ABERTA",
+    };
   });
 }
 

@@ -37,3 +37,8 @@ export async function desativar(req: Request, res: Response) {
   await quadrasService.desativar(id);
   res.status(204).send(); // 204 No Content: deu certo, sem corpo na resposta
 }
+
+export async function reativar(req: Request, res: Response) {
+  const { id } = idParamSchema.parse(req.params);
+  res.json(await quadrasService.reativar(id));
+}

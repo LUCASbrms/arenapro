@@ -19,3 +19,5 @@ quadrasRoutes.get("/:id", quadrasController.buscarPorId);
 quadrasRoutes.post("/", somenteAdmin, quadrasController.criar);
 quadrasRoutes.patch("/:id", somenteAdmin, quadrasController.editar);
 quadrasRoutes.delete("/:id", somenteAdmin, quadrasController.desativar);
+// Desfaz o DELETE. Rota própria (e não "ativa" no PATCH de edição): cada ação tem um caminho só.
+quadrasRoutes.patch("/:id/reativar", somenteAdmin, quadrasController.reativar);

@@ -32,6 +32,20 @@ export type ReservaDaAgenda = {
   status: StatusReserva;
 };
 
+// GET /reservas/agenda?dia= (só ADMIN): todas as quadras, com o nome do cliente.
+export type ReservaDoAdmin = {
+  id: number;
+  inicio: string;
+  fim: string;
+  status: StatusReserva; // já é o efetivo (CONFIRMADA com mais de 24h do fim vem REALIZADA)
+  quadra: { id: number; nome: string };
+  cliente: { id: number; nome: string };
+  podeMarcarNoShow: boolean; // calculado pela API: jogo terminou há menos de 24h
+};
+
+// GET /professores (só ADMIN)
+export type Professor = { id: number; nome: string };
+
 // POST /reservas e GET /reservas/minhas (esta vem com a quadra)
 export type Reserva = {
   id: number;
@@ -167,6 +181,36 @@ export type AssinaturaContratada = { assinatura: Assinatura; pagamento: Pagament
 
 // POST /assinaturas/:id/pagar
 export type MensalidadePaga = { pagamento: Pagamento; periodo: PeriodoAssinatura };
+
+// GET /relatorios/resumo-semanal (só ADMIN)
+export type ResumoSemanal = {
+  periodo: { inicio: string; fim: string };
+  numeros: {
+    periodo: { inicio: string; fim: string }; // AAAA-MM-DD: segunda e domingo
+    reservas: { total: number; porStatus: Record<StatusReserva, number> };
+    ocupacao: { horasOcupadas: number; horasDisponiveis: number; percentual: number; horarioFuncionamento: string };
+    noShows: number;
+    receita: { reservas: string; mensalidades: string; reembolsos: string; liquida: string };
+    inadimplentes: { quantidade: number; valorEmAberto: string };
+  };
+  texto: string;
+  geradoPorIa: boolean; // false = texto automático (IA desligada ou fora do ar)
+};
+
+type ClienteDoRelatorio = { id: number; nome: string; email: string };
+
+// GET /relatorios/inadimplentes (só ADMIN)
+export type ClienteInadimplente = {
+  cliente: ClienteDoRelatorio;
+  assinaturaId: number;
+  plano: { codigo: string; nome: string };
+  mesesEmAberto: number;
+  valorEmAberto: string;
+  vencidoDesde: string;
+};
+
+// GET /relatorios/no-shows (só ADMIN)
+export type ClienteComNoShow = { cliente: ClienteDoRelatorio; quantidade: number; ultimoNoShow: string };
 
 // POST /ia/reservas/interpretar: só uma proposta, nada é gravado
 export type PropostaIa = {

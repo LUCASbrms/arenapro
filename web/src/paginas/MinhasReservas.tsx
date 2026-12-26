@@ -8,28 +8,11 @@ import type { Reembolso, Reserva, StatusReserva } from "../api/tipos";
 import { Aviso } from "../componentes/Aviso";
 import { Botao } from "../componentes/Botao";
 import { formatarDataHora, formatarHora, formatarReais } from "../lib/fuso";
+import { ESTILOS_STATUS_RESERVA, NOMES_STATUS_RESERVA } from "../lib/rotulos";
 
 // Minhas reservas (GET /reservas/minhas): próximas em cima, histórico embaixo.
 // Ações: pagar (POST /pagamentos) e cancelar (PATCH /reservas/:id/cancelar), mostrando
 // o reembolso que a API calculou. O front não calcula reembolso: só mostra o que veio.
-
-const ROTULO_STATUS: Record<StatusReserva, string> = {
-  PENDENTE: "Aguardando pagamento",
-  CONFIRMADA: "Confirmada",
-  CANCELADA: "Cancelada",
-  NO_SHOW: "Não compareceu",
-  REALIZADA: "Realizada",
-  EXPIRADA: "Expirada",
-};
-
-const ESTILO_STATUS: Record<StatusReserva, string> = {
-  PENDENTE: "bg-areia-200 text-stone-800",
-  CONFIRMADA: "bg-mar-100 text-mar-800",
-  CANCELADA: "bg-stone-100 text-stone-500",
-  NO_SHOW: "bg-red-50 text-red-700",
-  REALIZADA: "bg-stone-100 text-stone-600",
-  EXPIRADA: "bg-stone-100 text-stone-500",
-};
 
 // Mesma regra da API: PENDENTE com o prazo vencido já é EXPIRADA, mesmo que o job
 // ainda não tenha gravado isso.
@@ -139,7 +122,7 @@ function CartaoReserva({ reserva, agora }: { reserva: Reserva; agora: Date }) {
             <p className="text-sm text-stone-600">Pague até {formatarHora(reserva.expiraEm)} ou a reserva expira.</p>
           )}
         </div>
-        <span className={`shrink-0 rounded-full px-2 py-1 text-xs font-medium ${ESTILO_STATUS[status]}`}>{ROTULO_STATUS[status]}</span>
+        <span className={`shrink-0 rounded-full px-2 py-1 text-xs font-medium ${ESTILOS_STATUS_RESERVA[status]}`}>{NOMES_STATUS_RESERVA[status]}</span>
       </div>
 
       {mensagem && <Aviso tipo="sucesso">{mensagem}</Aviso>}

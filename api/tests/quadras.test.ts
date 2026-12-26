@@ -25,6 +25,7 @@ describe("proteção das rotas de escrita", () => {
     { metodo: "post", url: () => "/quadras" },
     { metodo: "patch", url: (id: number) => `/quadras/${id}` },
     { metodo: "delete", url: (id: number) => `/quadras/${id}` },
+    { metodo: "patch", url: (id: number) => `/quadras/${id}/reativar` },
   ] as const;
 
   describe.each(rotasDeEscrita)("$metodo", ({ metodo, url }) => {
@@ -229,6 +230,35 @@ describe("DELETE /quadras/:id", () => {
     const res = await request(app).delete("/quadras/999999").set(admin);
 
     expect(res.status).toBe(404);
+  });
+});
+
+describe("PATCH /quadras/:id/reativar", () => {
+  it("reativa a quadra, que volta à listagem pública", async () => {
+    const quadra = await criarNoBanco({ nome: "Quadra 1", ativa: false });
+
+    const res = await request(app).patch(`/quadras/${quadra.id}/reativar`).set(admin);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ id: quadra.id, nome: "Quadra 1", ativa: true });
+    const lista = await request(app).get("/quadras");
+    expect(lista.body.map((q: { id: number }) => q.id)).toEqual([quadra.id]);
+  });
+
+  it("reativar uma quadra já ativa não muda nada", async () => {
+    const quadra = await criarNoBanco({ nome: "Quadra 1" });
+
+    const res = await request(app).patch(`/quadras/${quadra.id}/reativar`).set(admin);
+
+    expect(res.status).toBe(200);
+    expect(res.body.ativa).toBe(true);
+  });
+
+  it("retorna 404 quando não existe", async () => {
+    const res = await request(app).patch("/quadras/999999/reativar").set(admin);
+
+    expect(res.status).toBe(404);
+    expect(res.body.erro.codigo).toBe("QUADRA_NAO_ENCONTRADA");
   });
 });
 

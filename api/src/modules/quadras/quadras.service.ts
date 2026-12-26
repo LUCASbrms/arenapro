@@ -46,3 +46,10 @@ export async function desativar(id: number) {
   await buscarPorId(id);
   await prisma.quadra.update({ where: { id }, data: { ativa: false } });
 }
+
+// Volta a aceitar reservas e turmas novas. Idempotente: reativar uma quadra já ativa não
+// muda nada e responde a quadra do mesmo jeito.
+export async function reativar(id: number) {
+  await buscarPorId(id); // lança 404 se não existir
+  return prisma.quadra.update({ where: { id }, data: { ativa: true } });
+}

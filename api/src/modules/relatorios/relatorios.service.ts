@@ -6,6 +6,7 @@ import { inicioDaAula } from "../turmas/regras";
 import { clienteIa } from "../ia/cliente";
 import { registrarFalhaIa, type NumerosResumoSemanal } from "../ia/cliente/ClienteIa";
 import { resumoGeradoSchema } from "../ia/ia.schemas";
+import { chaveDoResumo, guardarTexto, textoGuardado } from "./cacheResumo";
 import {
   HORARIO_FUNCIONAMENTO,
   HORAS_ABERTAS_POR_DIA,
@@ -175,9 +176,16 @@ export async function numerosDaSemana(agora = new Date()): Promise<NumerosResumo
 
 // GET /relatorios/resumo-semanal: números + texto. O texto vem da IA quando ela responde
 // algo válido; senão, do template (geradoPorIa: false). A IA nunca derruba o relatório.
+// Os números são SEMPRE recalculados no banco; só o texto da IA fica guardado em memória
+// (cacheResumo.ts), para não pagar de novo por um texto sobre os mesmos números.
 export async function resumoSemanal(agora = new Date()) {
   const semana = semanaAnterior(agora);
   const numeros = await numerosDaSemana(agora);
+  const periodo = { inicio: semana.inicio, fim: semana.fim };
+
+  const chave = chaveDoResumo(semana.primeiroDia, numeros);
+  const guardado = textoGuardado(chave);
+  if (guardado !== undefined) return { periodo, numeros, texto: guardado, geradoPorIa: true };
 
   let texto = textoDeTemplate(numeros);
   let geradoPorIa = false;
@@ -186,6 +194,9 @@ export async function resumoSemanal(agora = new Date()) {
     if (resultado.success) {
       texto = resultado.data.texto;
       geradoPorIa = true;
+      // Só o texto da IA é guardado. O automático não: assim, se a IA falhou agora, a próxima
+      // chamada tenta de novo.
+      guardarTexto(chave, texto);
     } else {
       registrarFalhaIa("resumo semanal", new Error("resposta fora do schema"));
     }
@@ -193,5 +204,5 @@ export async function resumoSemanal(agora = new Date()) {
     registrarFalhaIa("resumo semanal", erro);
   }
 
-  return { periodo: { inicio: semana.inicio, fim: semana.fim }, numeros, texto, geradoPorIa };
+  return { periodo, numeros, texto, geradoPorIa };
 }

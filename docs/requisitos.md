@@ -180,6 +180,8 @@ que defini a partir do que conheço de arenas de areia.
   - receita: o que foi pago na semana em reservas e em mensalidades, menos os reembolsos feitos na semana;
   - inadimplentes: quantos alunos e quanto devem, na situação do momento em que o relatório é gerado (mesma regra do RF05).
 - **Horário de funcionamento (premissa fictícia, não é dado de arena real):** das 7h às 23h, todos os dias (16 horas por dia). Usado só no cálculo da ocupação e definido num único lugar no código. Simplificação: uma reserva fora desse horário também conta como hora ocupada.
+- **Cache do texto da IA:** cada resumo chamaria a IA, que é paga e pode levar 10 segundos, para descrever os mesmos números. Por isso a API guarda o texto em memória, com a chave formada pela semana e por todos os números. Os números são sempre recalculados no banco; só o texto é reaproveitado, e só enquanto nenhum número mudar (ex.: se um inadimplente pagar, o texto é gerado de novo). O texto automático nunca é guardado: se a IA falhou, a próxima chamada tenta de novo.
+  - *Limites aceitos:* o cache some quando a API reinicia e vale por instância (com duas cópias da API no ar, cada uma chama a IA uma vez). O pior caso é pagar uma chamada a mais; o texto nunca fica errado. Para compartilhar entre instâncias, seria preciso guardar no banco ou num Redis.
 - **Privacidade:** no resumo, a IA recebe só números agregados, sem nome, e-mail ou identificador de aluno. Na reserva, o texto digitado pelo aluno é enviado à Anthropic sem o nome, o e-mail ou o identificador dele, e o nosso servidor não grava esse texto em log. O envio segue a política de dados da Anthropic.
 - **Texto do aluno é dado, não instrução:** o pedido vai separado do resto da mensagem, a IA é orientada a ignorar instruções escritas nele, não tem ferramentas e só pode responder no formato definido pelo sistema, que valida tudo de novo.
 - **Modelo:** configurável. Padrão: Claude Opus 5.5 (`claude-opus-5-5`), com esforço baixo (tarefas simples e respostas mais rápidas).
@@ -201,7 +203,7 @@ que defini a partir do que conheço de arenas de areia.
   - *Ficou para depois:* cookie httpOnly com refresh token e Content Security Policy no deploy.
 
 #### Frontend: planos, aulas e chamada (semana 4, parte 2)
-- **Menu por papel:** o aluno vê Agenda, Reservas, Aulas e Plano; o professor vê Minhas turmas; o ADMIN vê o aviso de "em breve" (o painel do dono é a parte 3). Quem abre uma tela que não é do seu papel vai para a tela inicial do próprio papel. Isso só esconde botões: quem garante a permissão é a API, rota por rota.
+- **Menu por papel:** o aluno vê Agenda, Reservas, Aulas e Plano; o professor vê Minhas turmas; o ADMIN ganhou o painel do dono na parte 3. Quem abre uma tela que não é do seu papel vai para a tela inicial do próprio papel. Isso só esconde botões: quem garante a permissão é a API, rota por rota.
 - **Pedir com IA saiu do menu:** a barra de baixo do celular comporta bem 4 itens. A reserva com IA virou um atalho no topo da Agenda ("Prefere pedir em texto? Peça com IA").
 - **Pagamento simulado, sempre avisado:** antes de contratar um plano ou pagar uma mensalidade, a tela diz que o pagamento é simulado e nada é cobrado de verdade. Contratar é em 2 passos (escolher e confirmar).
 - **Catálogo só para quem não tem plano vigente:** a API aceita 1 plano ativo por aluno (409 `PLANO_JA_ATIVO`), então, com plano vigente, a tela mostra o "Meu plano" no lugar do catálogo.
@@ -212,6 +214,17 @@ que defini a partir do que conheço de arenas de areia.
 - **Escolher a aula da chamada:** o `GET /turmas/:id/aulas` só devolve aulas futuras, e a chamada só abre no início da aula. Por isso o front calcula, a partir da turma (dia da semana, hora e `vigenteDesde`), as 2 últimas aulas que já começaram e as 2 próximas. É a mesma regra da API, escrita de novo no front.
 - **Chamada antes do início:** o professor vê quem confirmou, com o aviso de que a chamada abre no horário da aula, sem botões para marcar. Depois do início, marca PRESENTE ou FALTOU e salva tudo de uma vez; pode corrigir e salvar de novo.
 - **Dados de demonstração:** o seed cria uma aluna sem plano e um aluno com o pacote esgotado, e deixa a aula de beach tennis mais recente com dois alunos confirmados, para testar a chamada na hora. Essas confirmações são gravadas direto no banco (a API não deixa confirmar uma aula que já passou do prazo); é só dado de demonstração.
+
+#### Frontend: painel do dono (semana 4, parte 3)
+- **Para quem:** só o ADMIN. O menu tem 4 itens (Painel, Agenda, Quadras e Turmas), o que cabe na barra de baixo do celular; os relatórios ficam dentro do Painel. No computador a área é mais larga, porque o dono costuma usar o notebook.
+- **Resumo da semana:** os números aparecem em cards e são a fonte de verdade; o texto é complemento, com um selo que diz se foi escrito pela IA ou se é o texto automático. Não há gráfico: é uma semana só, sem série para comparar.
+- **Economia de chamadas à IA:** além do cache da API, o front guarda o resumo por 30 minutos e não busca de novo quando a aba volta a ter foco. O botão "Atualizar" busca na hora.
+- **Agenda do dia (rota própria):** a agenda dos alunos esconde os dados dos clientes de propósito. O ADMIN usa outra rota, `GET /reservas/agenda?dia=`, com todas as quadras do dia e só o nome do cliente (sem e-mail). A rota dos alunos não mudou. Reservas canceladas e expiradas não aparecem, porque não ocupam o horário.
+- **Botão de no-show:** quem diz se dá para marcar é a API (`podeMarcarNoShow`), com a mesma regra do prazo de 24h; o front não copia a regra. A agenda se atualiza a cada minuto. Marcar pede confirmação, porque ainda não dá para desfazer.
+- **Quadras:** o ADMIN vê também as desativadas. Desativar pede confirmação e só impede reservas e turmas novas: o que já está marcado continua valendo, e o dono decide o que cancelar. Dá para reativar.
+- **Turmas:** criar é em 2 passos (preencher e revisar), porque ainda não dá para editar nem encerrar uma turma. O formulário só oferece as modalidades que a quadra atende e as horas de funcionamento (7h às 22h). A lista de professores vem de `GET /professores` (só ADMIN, só id e nome).
+- **Mensagens de validação:** o navegador aceita "semplano@com" como e-mail, e a API não. O front passou a exigir um ponto no domínio e mostra a mensagem embaixo do campo. Quando a API recusa um campo, aparece a mensagem dele no lugar de "Dados inválidos".
+- **Dados de demonstração:** o seed enche a semana passada de reservas e deixa um jogo recém-terminado, gravados direto no banco (a API não deixa reservar no passado).
 
 ## 5. Glossário
 - **Aula:** uma ocorrência de uma turma num dia (ex.: a aula de terça, 15/12, às 19h). Dura 1 hora.
@@ -233,6 +246,8 @@ que defini a partir do que conheço de arenas de areia.
 - Turmas, ficaram para depois: encerrar ou editar uma turma, cancelar uma aula específica
   (devolvendo os créditos), agenda única com reservas e aulas, impedir o aluno de confirmar
   duas aulas no mesmo horário, lista de espera e o ADMIN confirmar presença em nome do aluno.
+- Painel do dono, ficaram para depois: avisar quantas reservas e turmas futuras uma quadra tem antes de desativar
+  e conferir as turmas existentes ao tirar uma modalidade da quadra.
 - Planos de aula, ficaram para depois: reembolso ao cancelar um plano, troca de plano no meio do período, cadastro e edição de planos
   pelo ADMIN, cobrança automática no cartão a cada mês e bloqueio do aluno inadimplente.
 - IA: não usamos o fallback automático para outro modelo quando a IA recusa um pedido. Uma
@@ -241,6 +256,6 @@ que defini a partir do que conheço de arenas de areia.
   do sistema é o formulário normal de reserva.
 - IA, ficaram para depois: reservar mais de 1 hora num único pedido, sugerir outros horários
   quando o pedido está ocupado e escolher a semana do resumo.
-- Frontend, ficaram para depois: telas do ADMIN (parte 3), token em cookie httpOnly com refresh
+- Frontend, ficaram para depois: token em cookie httpOnly com refresh
   token, front no Docker Compose e deploy. Na chamada: atualizar sozinha a tela quando a aula
   começa (hoje é preciso recarregar) e escolher aulas mais antigas que as 2 últimas.

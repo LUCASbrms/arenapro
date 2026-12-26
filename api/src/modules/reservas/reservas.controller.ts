@@ -1,6 +1,6 @@
 import type { Request, Response } from "express";
 import * as reservasService from "./reservas.service";
-import { criarReservaSchema, listarPorQuadraEDiaQuerySchema } from "./reservas.schemas";
+import { agendaDoDiaQuerySchema, criarReservaSchema, listarPorQuadraEDiaQuerySchema } from "./reservas.schemas";
 import { idParamSchema } from "../quadras/quadras.schemas";
 
 // Controller das reservas: valida a entrada com Zod, chama o service e escolhe o status.
@@ -19,6 +19,12 @@ export async function listarMinhas(req: Request, res: Response) {
 export async function listarPorQuadraEDia(req: Request, res: Response) {
   const { quadraId, dia } = listarPorQuadraEDiaQuerySchema.parse(req.query);
   res.json(await reservasService.listarPorQuadraEDia(quadraId, dia));
+}
+
+// Só ADMIN (garantido pelo autorizar na rota): traz o nome do cliente.
+export async function agendaDoDia(req: Request, res: Response) {
+  const { dia } = agendaDoDiaQuerySchema.parse(req.query);
+  res.json(await reservasService.agendaDoDia(dia));
 }
 
 export async function cancelar(req: Request, res: Response) {

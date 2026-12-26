@@ -13,7 +13,6 @@ import { INICIO_DO_PAPEL } from "./papeis";
 
 // 1º porteiro: exige login e espera saber quem é o usuário (GET /auth/me).
 // Quem não está logado (ou teve a sessão expirada) vai para /login.
-// ADMIN ainda não tem telas: vê o aviso "em breve" (o painel do dono é a parte 3).
 export function RotaProtegida() {
   const { token, usuario, carregandoUsuario, erroUsuario, sair } = useAuth();
 
@@ -28,18 +27,6 @@ export function RotaProtegida() {
     return (
       <TelaCentral>
         <Aviso tipo="erro">{mensagemDoErro(erroUsuario)}</Aviso>
-        <Botao variante="secundario" onClick={sair}>
-          Sair
-        </Botao>
-      </TelaCentral>
-    );
-  }
-
-  if (usuario.papel === "ADMIN") {
-    return (
-      <TelaCentral>
-        <h1 className="text-xl font-semibold">Olá, {usuario.nome}</h1>
-        <Aviso tipo="info">O painel do administrador vem em breve. Por enquanto, o app atende alunos e professores.</Aviso>
         <Botao variante="secundario" onClick={sair}>
           Sair
         </Botao>
