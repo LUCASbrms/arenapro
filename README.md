@@ -4,7 +4,7 @@
 
 Sistema de gestão para arenas de esportes de areia: reservas de quadra, turmas com controle de presença, planos e pagamentos simulados.
 
-> Projeto de portfólio em desenvolvimento. Hoje existem a **API** (backend) e o **app do aluno** (frontend web, mobile first). As telas do dono e do professor entram no roadmap.
+> Projeto de portfólio em desenvolvimento. Hoje existem a **API** (backend) e o **frontend web** (mobile first), com telas para o aluno, o professor e o dono da arena.
 
 ---
 
@@ -78,6 +78,8 @@ Erro de validação do Zod ou JSON malformado → 400; erros de regra de negóci
 
 **IA com limites claros.** A IA (SDK oficial `@anthropic-ai/sdk`, modelo configurável, padrão `claude-opus-5-5` com esforço baixo) só faz duas coisas: extrair dados de um pedido de reserva e escrever o texto do resumo semanal. Ela não tem ferramentas, responde num formato fixo (structured outputs) e tudo o que devolve é validado de novo com Zod. Regras, disponibilidade e números são do nosso código. Fica atrás da interface `ClienteIa`, no mesmo padrão do gateway de pagamento: implementação real, uma desligada (sem chave) e uma simulada (testes e CI nunca chamam a API real). Com erro, timeout de 10s, recusa ou resposta inválida, a interpretação responde `503 IA_INDISPONIVEL` (o aluno usa o formulário) e o resumo sai com um texto de template (`geradoPorIa: false`). A IA do resumo recebe só números agregados, sem nome nem e-mail de aluno.
 
+**Cache do texto da IA.** Os números do resumo são recalculados no banco a cada chamada, mas o texto da IA fica guardado em memória, com a chave formada pela semana e pelos números. Mesmos números: devolve o texto guardado, sem pagar outra chamada. Mudou um número: gera de novo. Se a IA falhar, o texto automático não é guardado, e a próxima chamada tenta a IA outra vez. Limite conhecido: o cache some quando a API reinicia e vale por instância.
+
 **Trava de segurança dos testes.** Os testes limpam as tabelas antes de cada caso, então o `tests/setup.ts` se recusa a rodar se o `DATABASE_URL` não apontar para o banco `arenapro_test`. O CI tem um passo que roda os testes de propósito com o banco errado e só passa se a trava bloquear.
 
 **Proteções do login e do token:**
@@ -149,6 +151,8 @@ Dados fictícios. A senha de todos é `senha123`.
 | ALUNO | `inadimplente@arenapro.dev` |
 | ALUNO | `semplano@arenapro.dev` |
 | ALUNO | `semcredito@arenapro.dev` |
+| ALUNO | `frequente@arenapro.dev` |
+| ALUNO | `faltoso@arenapro.dev` |
 
 O seed também cria três quadras (Quadra 1, Quadra 2 e Quadra 3) e dois planos mensais: o do `aluno@arenapro.dev` está em dia, e o do `inadimplente@arenapro.dev` tem um mês vencido, para o relatório de inadimplentes não começar vazio. O catálogo de planos vem da própria migration. Há ainda três turmas do `professor@arenapro.dev` (beach tennis às terças 19h, beach tennis kids aos sábados 9h e vôlei às quartas 18h), e o `aluno@arenapro.dev` já vem confirmado na próxima aula de beach tennis.
 
@@ -156,8 +160,10 @@ Para testar no navegador, o seed também deixa prontos:
 - `semplano@arenapro.dev`: aluna sem nenhum plano (catálogo e contratação).
 - `semcredito@arenapro.dev`: pacote de 10 aulas com as 10 já usadas (erro "sem crédito" ao confirmar uma aula).
 - A aula de beach tennis mais recente que já começou, com a inadimplente e o aluno sem crédito confirmados, para o professor fazer a chamada na hora. Para isso, o seed recua em 30 dias o `vigenteDesde` das turmas recém-criadas (senão a turma não teria nenhuma aula passada) e grava essas confirmações direto no banco: é só dado de demonstração, porque a API, com razão, não deixa confirmar uma aula que já passou do prazo.
+- Para o painel do dono (`admin@arenapro.dev`), a semana passada cheia: 32 reservas do `frequente` e do `faltoso` (28 realizadas, 2 no-shows, 1 cancelada com 50% de reembolso e 1 expirada) e uma mensalidade paga. Dá R$ 3.170,00 de receita líquida e 9,8% de ocupação num banco só com o seed.
+- Um jogo confirmado do `faltoso` que acabou de terminar, para marcar o no-show na agenda do dono.
 
-Rodar o seed de novo (`npm run db:seed`, na pasta `api/`) não duplica nada.
+Rodar o seed de novo (`npm run db:seed`, na pasta `api/`) não duplica nada. Se já for outra semana, ele preenche a nova "semana passada"; se o último jogo recém-terminado já passou de 24h, cria outro.
 
 Exemplo de login:
 
@@ -190,7 +196,7 @@ npm test
 npm run typecheck
 ```
 
-## Como rodar o front (app do aluno e do professor)
+## Como rodar o front (aluno, professor e dono)
 
 O front fica em `web/` (Vite + React + TypeScript) e precisa da API rodando (seção anterior).
 
@@ -216,7 +222,7 @@ O menu muda conforme o papel de quem entrou:
 | --- | --- | --- |
 | ALUNO | Agenda · Reservas · Aulas · Plano | **Agenda** (quadra, dia e horários livres, ocupados e de aula; no topo, o atalho **Peça com IA**, com formulário manual quando a IA está fora do ar). **Reservas** (pagar e cancelar, mostrando o reembolso). **Aulas** (turmas por modalidade, próximas aulas com vagas, confirmar e desconfirmar presença). **Plano** (catálogo e contratação com pagamento simulado; meu plano com créditos, validade, mensalidade, pagar o mês em aberto e cancelar o mensal). |
 | PROFESSOR | Minhas turmas | **Minhas turmas** (as 2 últimas aulas e as 2 próximas de cada turma). **Chamada** (quem confirmou; a partir do início da aula, PRESENTE ou FALTOU, com correção). |
-| ADMIN | (nenhum) | Aviso de "em breve": o painel do dono é a próxima parte. |
+| ADMIN | Painel · Agenda · Quadras · Turmas | **Painel** (resumo da semana em cards, com o texto e o selo "Escrito pela IA" ou "Texto automático"; inadimplentes e clientes com no-show). **Agenda** (jogos e aulas do dia em todas as quadras, com o nome do cliente e o botão de no-show até 24h depois do jogo). **Quadras** (criar, editar, desativar e reativar). **Turmas** (listar e criar). |
 
 > **O menu só esconde botões; quem garante a permissão é a API.** Qualquer pessoa pode chamar a API direto (curl, Postman), então cada rota confere o token e o papel (`autenticar` + `autorizar`) e, quando precisa, o dono do recurso (ex.: só o professor da turma registra a chamada). No front, `auth/papeis.ts` e a `RotaProtegida` existem só para ninguém cair numa tela que não é para ele.
 
@@ -244,9 +250,11 @@ npm run build       # build de produção em web/dist
 | POST | `/quadras` | ADMIN | Cria uma quadra. |
 | PATCH | `/quadras/:id` | ADMIN | Edita uma quadra. |
 | DELETE | `/quadras/:id` | ADMIN | Desativa uma quadra (soft delete: `ativa = false`). |
+| PATCH | `/quadras/:id/reativar` | ADMIN | Reativa uma quadra desativada. |
 | POST | `/reservas` | Qualquer usuário autenticado | Reserva uma quadra por 1 hora (`{ quadraId, inicio }`, em hora cheia). Nasce PENDENTE e expira se não for paga em 30 minutos. `origem` (`MANUAL` ou `IA`) é opcional e só informativa: não muda nenhuma regra. |
 | GET | `/reservas/minhas` | Qualquer usuário autenticado | Lista as reservas do próprio usuário. |
 | GET | `/reservas?quadraId=&dia=AAAA-MM-DD` | Qualquer usuário autenticado | Agenda de uma quadra no dia (horário de Brasília), sem dados dos clientes. |
+| GET | `/reservas/agenda?dia=AAAA-MM-DD` | ADMIN | Agenda do dia de todas as quadras, com o nome do cliente e se já dá para marcar no-show (`podeMarcarNoShow`). |
 | PATCH | `/reservas/:id/cancelar` | Dono da reserva ou ADMIN | Cancela antes do início, com reembolso por faixa de antecedência se já estava paga. |
 | PATCH | `/reservas/:id/no-show` | ADMIN | Marca que o cliente não apareceu (até 24h depois do fim do jogo, sem reembolso). |
 | POST | `/pagamentos` | Dono da reserva | Paga uma reserva PENDENTE (`{ reservaId }`) pelo gateway simulado e a confirma. |
@@ -263,6 +271,7 @@ npm run build       # build de produção em web/dist
 | DELETE | `/turmas/:id/aulas/:data/confirmacao` | ALUNO | Desconfirma até 2h antes: devolve o crédito e libera a vaga. |
 | GET | `/turmas/:id/aulas/:data/chamada` | Professor da turma ou ADMIN | Lista os alunos confirmados e a situação de cada um. |
 | PATCH | `/turmas/:id/aulas/:data/chamada` | Professor da turma | Marca PRESENTE ou FALTOU (`{ presencas: [{ alunoId, situacao }] }`) a partir do início da aula. Pode corrigir depois. |
+| GET | `/professores` | ADMIN | Lista os professores (só id e nome), para o formulário de turma. |
 | GET | `/relatorios/no-shows` | ADMIN | Clientes com pelo menos 1 no-show, do que mais faltou para o que menos faltou. |
 | GET | `/relatorios/inadimplentes` | ADMIN | Alunos com mensalidade vencida e não paga (RF05), do atraso mais antigo para o mais recente. |
 | GET | `/relatorios/resumo-semanal` | ADMIN | Números da última semana completa (reservas, ocupação, no-shows, receita e inadimplentes) com um texto curto escrito pela IA, ou por um modelo fixo se a IA estiver fora (`geradoPorIa`). |
@@ -288,7 +297,7 @@ Sem token válido → 401. Com token de um papel sem permissão → 403.
 - [ ] **Semana 4:** frontend e deploy
   - [x] App do aluno (mobile first): login e cadastro, agenda, reserva com IA (com formulário manual se a IA estiver fora), minhas reservas com pagamento e cancelamento. CORS restrito à origem do front.
   - [x] Telas de planos e aulas do aluno (contratar, pagar, cancelar, confirmar presença) e chamada do professor, com menu por papel.
-  - [ ] Telas do dono.
+  - [x] Painel do dono: resumo da semana, inadimplentes e no-shows, agenda do dia com marcação de no-show, quadras e turmas.
   - [ ] Dashboard de ocupação das quadras.
   - [ ] Deploy.
 

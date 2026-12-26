@@ -47,12 +47,25 @@ describe("menu por papel", () => {
     expect(screen.queryByRole("heading", { name: "Chamada" })).not.toBeInTheDocument();
   });
 
-  it("ADMIN vê o aviso de 'em breve', sem menu", async () => {
+  it("ADMIN vê Painel, Agenda, Quadras e Turmas, e '/' leva para o painel", async () => {
+    logadoComo(adminFicticio);
+    renderizarApp("/");
+
+    expect(await screen.findByRole("heading", { name: "Painel" })).toBeInTheDocument();
+    expect(await linksDoMenu()).toEqual(["Painel", "Agenda", "Quadras", "Turmas"]);
+  });
+
+  it("ADMIN que abre uma tela de aluno vai para o painel", async () => {
     logadoComo(adminFicticio);
     renderizarApp("/agenda");
 
-    expect(await screen.findByText(/painel do administrador vem em breve/)).toBeInTheDocument();
-    expect(screen.queryByRole("navigation")).not.toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Painel" })).toBeInTheDocument();
+  });
+
+  it.each(["/painel", "/agenda-do-dia", "/quadras", "/turmas"])("ALUNO que abre %s (tela do ADMIN) vai para a agenda dele", async (rota) => {
+    renderizarApp(rota);
+
+    expect(await screen.findByRole("heading", { name: "Agenda" })).toBeInTheDocument();
   });
 
   it("o login de um professor cai direto em Minhas turmas", async () => {

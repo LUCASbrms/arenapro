@@ -1,23 +1,24 @@
 import { useState, type FormEvent } from "react";
 import { Link, Navigate, useNavigate } from "react-router";
 import { useMutation } from "@tanstack/react-query";
-import { ErroApi, mensagemDoErro } from "../api/cliente";
 import { useAuth } from "../auth/AuthContext";
 import { Aviso } from "../componentes/Aviso";
 import { Botao } from "../componentes/Botao";
 import { Campo } from "../componentes/Campo";
+import { erroDaSenhaNova, erroDoEmail, erroDoNome, separarErros, temErro, type ErrosPorCampo } from "../lib/validacao";
 import { TelaDeEntrada } from "./TelaDeEntrada";
 
 // Cadastro de aluno (POST /auth/cadastro) seguido de login automático.
-// As regras (nome com 2+ letras, senha com 8+ caracteres) são checadas também no navegador
-// (minLength), só para avisar mais cedo: quem decide é a API, que pode responder 400 com
-// a lista de campos inválidos (detalhes) ou 409 se o e-mail já existe.
+// As regras (nome com 2+ letras, e-mail completo, senha com 8+ caracteres) são checadas também
+// no navegador (lib/validacao.ts), só para avisar mais cedo: quem decide é a API. Se ela responder
+// 400 com detalhes, cada mensagem aparece embaixo do seu campo; 409 (e-mail já existe) vai no aviso.
 export function Cadastro() {
   const { token, cadastrar } = useAuth();
   const navigate = useNavigate();
   const [nome, setNome] = useState("");
   const [email, setEmail] = useState("");
   const [senha, setSenha] = useState("");
+  const [errosLocais, setErrosLocais] = useState<ErrosPorCampo>({});
 
   const cadastro = useMutation({
     mutationFn: () => cadastrar({ nome, email, senha }),
@@ -28,38 +29,47 @@ export function Cadastro() {
 
   function enviar(evento: FormEvent) {
     evento.preventDefault();
-    cadastro.mutate();
+    const erros = { nome: erroDoNome(nome), email: erroDoEmail(email), senha: erroDaSenhaNova(senha) };
+    setErrosLocais(erros);
+    if (temErro(erros)) cadastro.reset(); // tira da tela o erro da tentativa anterior
+    else cadastro.mutate();
   }
 
-  const detalhes = cadastro.error instanceof ErroApi ? cadastro.error.detalhes : [];
+  const { porCampo, geral } = separarErros(cadastro.error, ["nome", "email", "senha"]);
+  const erros = temErro(errosLocais) ? errosLocais : porCampo;
 
   return (
     <TelaDeEntrada titulo="Criar conta de aluno">
-      {cadastro.error && (
-        <Aviso tipo="erro">
-          {mensagemDoErro(cadastro.error)}
-          {detalhes.length > 0 && (
-            <ul className="mt-1 list-disc pl-5">
-              {detalhes.map((d) => (
-                <li key={d.campo}>{d.mensagem}</li>
-              ))}
-            </ul>
-          )}
-        </Aviso>
-      )}
+      {geral && <Aviso tipo="erro">{geral}</Aviso>}
 
-      <form onSubmit={enviar} className="flex flex-col gap-4">
-        <Campo rotulo="Nome" autoComplete="name" required minLength={2} maxLength={100} value={nome} onChange={(e) => setNome(e.target.value)} />
-        <Campo rotulo="E-mail" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
+      <form onSubmit={enviar} noValidate className="flex flex-col gap-4">
+        <Campo
+          rotulo="Nome"
+          autoComplete="name"
+          required
+          maxLength={100}
+          value={nome}
+          onChange={(e) => setNome(e.target.value)}
+          erro={erros.nome}
+        />
+        <Campo
+          rotulo="E-mail"
+          type="email"
+          autoComplete="email"
+          required
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          erro={erros.email}
+        />
         <Campo
           rotulo="Senha (mínimo 8 caracteres)"
           type="password"
           autoComplete="new-password"
           required
-          minLength={8}
           maxLength={72}
           value={senha}
           onChange={(e) => setSenha(e.target.value)}
+          erro={erros.senha}
         />
         <Botao type="submit" disabled={cadastro.isPending}>
           {cadastro.isPending ? "Criando conta…" : "Criar conta"}

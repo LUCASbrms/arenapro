@@ -11,6 +11,11 @@ export function listarTurmas(modalidade?: Modalidade) {
   return requisicao<Turma[]>(`/turmas${busca}`);
 }
 
+// Só ADMIN. Capacidade e vigência são decididas pela API.
+export function criarTurma(dados: { modalidade: Modalidade; professorId: number; quadraId: number; diaSemana: number; hora: number }) {
+  return requisicao<Turma>("/turmas", { metodo: "POST", corpo: dados });
+}
+
 // Só as turmas do professor logado (a API tira o professor do token).
 export function listarMinhasTurmas() {
   return requisicao<Turma[]>("/turmas/minhas");

@@ -9,7 +9,8 @@ import type { Papel } from "../api/tipos";
 
 export type LinkDoMenu = { para: string; texto: string };
 
-// ADMIN não tem menu: por enquanto fica na tela "em breve" (o painel do dono é a parte 3).
+// No máximo 4 itens por papel: é o que cabe bem na barra de baixo do celular. Por isso os
+// relatórios do ADMIN ficam dentro do Painel.
 export const LINKS_DO_PAPEL: Record<Papel, LinkDoMenu[]> = {
   ALUNO: [
     { para: "/agenda", texto: "Agenda" },
@@ -18,12 +19,17 @@ export const LINKS_DO_PAPEL: Record<Papel, LinkDoMenu[]> = {
     { para: "/plano", texto: "Plano" },
   ],
   PROFESSOR: [{ para: "/minhas-turmas", texto: "Minhas turmas" }],
-  ADMIN: [],
+  ADMIN: [
+    { para: "/painel", texto: "Painel" },
+    { para: "/agenda-do-dia", texto: "Agenda" },
+    { para: "/quadras", texto: "Quadras" },
+    { para: "/turmas", texto: "Turmas" },
+  ],
 };
 
 // Para onde vai quem abre "/" ou tenta uma tela que não é do seu papel.
 export const INICIO_DO_PAPEL: Record<Papel, string> = {
   ALUNO: "/agenda",
   PROFESSOR: "/minhas-turmas",
-  ADMIN: "/", // a RotaProtegida mostra o "em breve" antes de chegar a qualquer tela
+  ADMIN: "/painel",
 };

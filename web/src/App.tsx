@@ -14,6 +14,10 @@ import { Aulas } from "./paginas/Aulas";
 import { Plano } from "./paginas/Plano";
 import { MinhasTurmas } from "./paginas/MinhasTurmas";
 import { Chamada } from "./paginas/Chamada";
+import { Painel } from "./paginas/Painel";
+import { AgendaDoDia } from "./paginas/AgendaDoDia";
+import { Quadras } from "./paginas/Quadras";
+import { Turmas } from "./paginas/Turmas";
 import { NaoEncontrada } from "./paginas/NaoEncontrada";
 
 // Ponto de montagem do app: o cache de dados (TanStack Query), o login (AuthProvider)
@@ -63,6 +67,12 @@ export function RotasDoApp() {
           <Route element={<SoParaPapeis papeis={["PROFESSOR"]} />}>
             <Route path="/minhas-turmas" element={<MinhasTurmas />} />
             <Route path="/minhas-turmas/:turmaId/:data" element={<Chamada />} />
+          </Route>
+          <Route element={<SoParaPapeis papeis={["ADMIN"]} />}>
+            <Route path="/painel" element={<Painel />} />
+            <Route path="/agenda-do-dia" element={<AgendaDoDia />} />
+            <Route path="/quadras" element={<Quadras />} />
+            <Route path="/turmas" element={<Turmas />} />
           </Route>
         </Route>
       </Route>

@@ -4,17 +4,19 @@ import { LINKS_DO_PAPEL, type LinkDoMenu } from "../auth/papeis";
 
 // Moldura das telas logadas. Mobile first (RNF02): no celular a navegação fica embaixo,
 // perto do polegar; a partir de telas médias (md) ela sobe para o cabeçalho.
-// Os links dependem do papel (aluno ou professor). O menu só ESCONDE botões: quem garante
+// Os links dependem do papel (aluno, professor ou admin). O menu só ESCONDE botões: quem garante
 // a permissão é a API (ver auth/papeis.ts).
+// O ADMIN ganha uma área mais larga: o dono costuma usar o painel no notebook.
 
 export function Layout() {
   const { usuario, sair } = useAuth();
   const links = usuario ? LINKS_DO_PAPEL[usuario.papel] : [];
+  const largura = usuario?.papel === "ADMIN" ? "max-w-6xl" : "max-w-3xl";
 
   return (
     <div className="min-h-dvh pb-20 md:pb-0">
       <header className="sticky top-0 z-10 border-b border-areia-200 bg-areia-50/95 backdrop-blur">
-        <div className="mx-auto flex max-w-3xl items-center justify-between gap-4 px-4 py-3">
+        <div className={`mx-auto flex ${largura} items-center justify-between gap-4 px-4 py-3`}>
           <span className="text-lg font-bold text-mar-700">ArenaPro</span>
           <Navegacao links={links} className="hidden md:flex" />
           <div className="flex items-center gap-3 text-sm">
@@ -26,7 +28,7 @@ export function Layout() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-3xl px-4 py-6">
+      <main className={`mx-auto ${largura} px-4 py-6`}>
         <Outlet />
       </main>
 

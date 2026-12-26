@@ -101,7 +101,15 @@ async function lerJson(resposta: Response): Promise<unknown> {
 }
 
 // Mensagem para mostrar na tela a partir de qualquer erro (inclusive os que não são ErroApi).
+// Erro de validação (400) traz os detalhes por campo: eles dizem o que corrigir, e a mensagem
+// geral ("Dados inválidos") não.
 export function mensagemDoErro(erro: unknown): string {
-  if (erro instanceof ErroApi) return erro.mensagem;
-  return "Algo deu errado. Tente de novo.";
+  if (!(erro instanceof ErroApi)) return "Algo deu errado. Tente de novo.";
+  if (erro.detalhes.length > 0) return erro.detalhes.map((d) => comMaiuscula(d.mensagem)).join(". ");
+  return erro.mensagem;
+}
+
+// As mensagens de validação da API começam em minúscula ("email inválido").
+export function comMaiuscula(texto: string) {
+  return texto.charAt(0).toUpperCase() + texto.slice(1);
 }
