@@ -3,9 +3,11 @@ import { Prisma, type StatusReserva } from "../../generated/prisma/client";
 import { somarDias } from "../../lib/fuso";
 import { resumoFinanceiro } from "../assinaturas/inadimplencia";
 import { inicioDaAula } from "../turmas/regras";
+import { statusEfetivo } from "../reservas/reservas.service";
 import { clienteIa } from "../ia/cliente";
 import { registrarFalhaIa, type NumerosResumoSemanal } from "../ia/cliente/ClienteIa";
 import { resumoGeradoSchema } from "../ia/ia.schemas";
+import { consumirLimiteDaIa } from "../ia/limiteIa";
 import { chaveDoResumo, guardarTexto, textoGuardado } from "./cacheResumo";
 import {
   HORARIO_FUNCIONAMENTO,
@@ -102,11 +104,16 @@ export async function numerosDaSemana(agora = new Date()): Promise<NumerosResumo
   const semana = semanaAnterior(agora);
   const naSemana = { gte: semana.inicio, lt: semana.fim };
 
-  // Reservas por status (pelo início do jogo).
-  const grupos = await prisma.reserva.groupBy({ by: ["status"], where: { inicio: naSemana }, _count: { _all: true } });
+  // Reservas por status (pelo início do jogo). Conta o status EFETIVO: se a API estava dormindo,
+  // o banco ainda pode ter PENDENTE vencida ou CONFIRMADA de dias atrás. Por isso lê as linhas
+  // e conta aqui, em vez de um groupBy (é uma semana só: poucas centenas de linhas).
+  const reservas = await prisma.reserva.findMany({
+    where: { inicio: naSemana },
+    select: { status: true, expiraEm: true, fim: true },
+  });
   const porStatus = Object.fromEntries(TODOS_OS_STATUS.map((s) => [s, 0])) as Record<StatusReserva, number>;
-  for (const g of grupos) porStatus[g.status] = g._count._all;
-  const total = grupos.reduce((soma, g) => soma + g._count._all, 0);
+  for (const reserva of reservas) porStatus[statusEfetivo(reserva, agora)] += 1;
+  const total = reservas.length;
 
   // Ocupação. Horas de reserva somadas no próprio SQL, recortadas aos limites da semana
   // (um jogo de domingo 23h que passa da meia-noite conta só a parte da semana).
@@ -178,7 +185,8 @@ export async function numerosDaSemana(agora = new Date()): Promise<NumerosResumo
 // algo válido; senão, do template (geradoPorIa: false). A IA nunca derruba o relatório.
 // Os números são SEMPRE recalculados no banco; só o texto da IA fica guardado em memória
 // (cacheResumo.ts), para não pagar de novo por um texto sobre os mesmos números.
-export async function resumoSemanal(agora = new Date()) {
+// usuarioId: só para o limite de uso da IA. Texto que veio do cache não gasta o limite.
+export async function resumoSemanal(usuarioId: number, agora = new Date()) {
   const semana = semanaAnterior(agora);
   const numeros = await numerosDaSemana(agora);
   const periodo = { inicio: semana.inicio, fim: semana.fim };
@@ -190,6 +198,7 @@ export async function resumoSemanal(agora = new Date()) {
   let texto = textoDeTemplate(numeros);
   let geradoPorIa = false;
   try {
+    consumirLimiteDaIa(usuarioId, agora);
     const resultado = resumoGeradoSchema.safeParse(await clienteIa.escreverResumoSemanal(numeros));
     if (resultado.success) {
       texto = resultado.data.texto;

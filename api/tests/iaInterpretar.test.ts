@@ -4,6 +4,7 @@ import { prisma } from "../src/lib/prisma";
 import { clienteIa } from "../src/modules/ia/cliente";
 import { ErroIa, type ContextoPedidoReserva } from "../src/modules/ia/cliente/ClienteIa";
 import { DesligadaClienteIa } from "../src/modules/ia/cliente/DesligadaClienteIa";
+import { limparLimitesDaIa } from "../src/modules/ia/limiteIa";
 import { diaEmSaoPaulo, instanteEmSaoPaulo, somarDias } from "../src/lib/fuso";
 import { headerDoPapel, usuarioDoPapel } from "./helpers/auth";
 import { turmaNoBanco } from "./helpers/turmas";
@@ -55,6 +56,7 @@ let quadraBeach: { id: number; nome: string };
 let aluno: Awaited<ReturnType<typeof usuarioDoPapel>>;
 
 beforeEach(async () => {
+  limparLimitesDaIa(); // os contadores vivem na memória do processo
   quadraVolei = await prisma.quadra.create({ data: { nome: "Quadra Vôlei", modalidades: ["VOLEI", "FUTEVOLEI"] } });
   quadraBeach = await prisma.quadra.create({ data: { nome: "Quadra Beach", modalidades: ["BEACH_TENNIS"] } });
   aluno = await usuarioDoPapel("ALUNO");
@@ -63,6 +65,8 @@ beforeEach(async () => {
 
 afterEach(() => {
   jest.restoreAllMocks();
+  delete process.env.IA_LIMITE_USUARIO_HORA;
+  delete process.env.IA_LIMITE_TOTAL_DIA;
 });
 
 describe("POST /ia/reservas/interpretar", () => {
@@ -236,6 +240,53 @@ describe("POST /ia/reservas/interpretar", () => {
       const res = await request(app).post(ROTA).set(aluno.header).send({ texto: "domingo 19h" });
       expect(res.status).toBe(503);
       expect(res.body.erro.codigo).toBe("IA_INDISPONIVEL");
+    });
+  });
+
+  describe("limite de uso", () => {
+    const pedir = (header: Record<string, string>) => request(app).post(ROTA).set(header).send({ texto: "domingo 19h" });
+
+    it("por usuário: acima do limite, o mesmo 503 da IA fora do ar, sem chamar a IA; outro aluno segue usando", async () => {
+      process.env.IA_LIMITE_USUARIO_HORA = "2";
+      const espiao = iaResponde(pedidoDaIa());
+
+      expect((await pedir(aluno.header)).status).toBe(200);
+      expect((await pedir(aluno.header)).status).toBe(200);
+      const barrado = await pedir(aluno.header);
+
+      expect(barrado.status).toBe(503);
+      expect(barrado.body.erro.codigo).toBe("IA_INDISPONIVEL");
+      expect(espiao).toHaveBeenCalledTimes(2);
+      expect(console.warn).toHaveBeenCalledWith("[ia] interpretar reserva falhou: LIMITE");
+      expect((await pedir(await headerDoPapel("ALUNO"))).status).toBe(200);
+    });
+
+    it("total do dia: vale para todos os alunos somados", async () => {
+      process.env.IA_LIMITE_TOTAL_DIA = "1";
+      const espiao = iaResponde(pedidoDaIa());
+
+      expect((await pedir(aluno.header)).status).toBe(200);
+      expect((await pedir(await headerDoPapel("ALUNO"))).status).toBe(503);
+      expect(espiao).toHaveBeenCalledTimes(1);
+    });
+
+    it("tentativa que falhou na IA também conta", async () => {
+      process.env.IA_LIMITE_USUARIO_HORA = "1";
+      const espiao = iaFalha(new ErroIa("TIMEOUT", "x"));
+
+      await pedir(aluno.header);
+      await pedir(aluno.header);
+
+      expect(espiao).toHaveBeenCalledTimes(1);
+    });
+
+    it("texto inválido (400) não gasta o limite", async () => {
+      process.env.IA_LIMITE_USUARIO_HORA = "1";
+      iaResponde(pedidoDaIa());
+
+      await request(app).post(ROTA).set(aluno.header).send({ texto: "" });
+
+      expect((await pedir(aluno.header)).status).toBe(200);
     });
   });
 

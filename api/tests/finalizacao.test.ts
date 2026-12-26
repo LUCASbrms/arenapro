@@ -2,7 +2,7 @@ import request from "supertest";
 import app from "../src/app";
 import { prisma } from "../src/lib/prisma";
 import { PRAZO_NO_SHOW_EM_MS, situacaoNoShow } from "../src/modules/reservas/finalizacao";
-import { realizarReservasEncerradas, travarReserva } from "../src/modules/reservas/reservas.service";
+import { realizarReservasEncerradas, statusEfetivo, travarReserva } from "../src/modules/reservas/reservas.service";
 import { iniciarJobDeRealizacao } from "../src/jobs/realizarReservas";
 import { usuarioDoPapel } from "./helpers/auth";
 
@@ -67,6 +67,41 @@ describe("situacaoNoShow (janela [fim, fim + 24h))", () => {
   ])("%s -> %s", (_descricao, ms, situacao) => {
     expect(situacaoNoShow(FIM, depoisDoFim(ms))).toBe(situacao);
   });
+});
+
+describe("statusEfetivo (vale na leitura, mesmo com os jobs parados)", () => {
+  const FIM = new Date("2030-03-10T20:00:00-03:00");
+  const EXPIRA = new Date("2030-03-10T18:30:00-03:00");
+  const em = (status: Status, agora: Date) => statusEfetivo({ status, fim: FIM, expiraEm: EXPIRA }, agora);
+
+  it("PENDENTE vira EXPIRADA exatamente no prazo de pagamento", () => {
+    expect(em("PENDENTE", new Date(EXPIRA.getTime() - 1))).toBe("PENDENTE");
+    expect(em("PENDENTE", EXPIRA)).toBe("EXPIRADA");
+  });
+
+  it("CONFIRMADA vira REALIZADA exatamente 24h depois do fim", () => {
+    expect(em("CONFIRMADA", new Date(FIM.getTime() + PRAZO_NO_SHOW_EM_MS - 1))).toBe("CONFIRMADA");
+    expect(em("CONFIRMADA", new Date(FIM.getTime() + PRAZO_NO_SHOW_EM_MS))).toBe("REALIZADA");
+  });
+
+  it.each(["CANCELADA", "EXPIRADA", "NO_SHOW", "REALIZADA"] as const)("%s é final: não muda", (status) => {
+    expect(em(status, new Date(FIM.getTime() + 10 * PRAZO_NO_SHOW_EM_MS))).toBe(status);
+  });
+});
+
+it("GET /reservas/minhas devolve o status efetivo sem gravar no banco (job parado)", async () => {
+  const antiga = await criarReserva(horasAtras(30));
+  const recente = await criarReserva(horasAtras(10));
+  const naoPaga = await criarReserva(horasAtras(5), { status: "PENDENTE" });
+
+  const res = await request(app).get("/reservas/minhas").set(aluno.header);
+
+  expect(res.body.map((r: { status: string }) => r.status)).toEqual(["REALIZADA", "CONFIRMADA", "EXPIRADA"]);
+  expect(await Promise.all([antiga, recente, naoPaga].map((r) => statusNoBanco(r.id)))).toEqual([
+    "CONFIRMADA",
+    "CONFIRMADA",
+    "PENDENTE",
+  ]);
 });
 
 describe("realizarReservasEncerradas (CONFIRMADA -> REALIZADA)", () => {

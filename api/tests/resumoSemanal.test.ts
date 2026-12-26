@@ -6,6 +6,7 @@ import { ErroIa, type NumerosResumoSemanal } from "../src/modules/ia/cliente/Cli
 import { DesligadaClienteIa } from "../src/modules/ia/cliente/DesligadaClienteIa";
 import { semanaAnterior, textoDeTemplate } from "../src/modules/relatorios/resumoSemanal";
 import { limparCacheDoResumo } from "../src/modules/relatorios/cacheResumo";
+import { limparLimitesDaIa } from "../src/modules/ia/limiteIa";
 import { instanteEmSaoPaulo, somarDias } from "../src/lib/fuso";
 import { headerDoPapel, usuarioDoPapel } from "./helpers/auth";
 import { assinaturaNoBanco, mesesAtras } from "./helpers/assinaturas";
@@ -54,6 +55,7 @@ let valorMensal1x: string;
 let valorMensal2x: string;
 
 beforeEach(async () => {
+  limparLimitesDaIa();
   limparCacheDoResumo(); // o cache vive na memória do processo: um teste não pode ver o texto do outro
   jest.spyOn(console, "warn").mockImplementation(() => {});
   admin = await headerDoPapel("ADMIN");
@@ -98,6 +100,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   jest.restoreAllMocks();
+  delete process.env.IA_LIMITE_TOTAL_DIA;
 });
 
 describe("GET /relatorios/resumo-semanal", () => {
@@ -128,6 +131,25 @@ describe("GET /relatorios/resumo-semanal", () => {
       liquida: (300 + mensalidades - 50).toFixed(2),
     });
     expect(numeros.inadimplentes).toEqual({ quantidade: 1, valorEmAberto: valorMensal2x });
+  });
+
+  it("job parado (API dormindo): conta o status efetivo, sem gravar no banco", async () => {
+    const quadra = await prisma.quadra.findFirstOrThrow();
+    // Ainda CONFIRMADA e PENDENTE no banco, mas já são REALIZADA e EXPIRADA pela regra.
+    // Segunda às 10h e 11h: mais de 24h antes de qualquer momento da semana atual.
+    await reservaPaga(quadra.id, aluno.usuario.id, naSemana(0, 10), "CONFIRMADA");
+    const inicio = naSemana(0, 11);
+    await prisma.reserva.create({
+      data: { quadraId: quadra.id, clienteId: aluno.usuario.id, inicio, fim: naSemana(0, 12), valor: "100.00", expiraEm: inicio },
+    });
+
+    const res = await request(app).get(ROTA).set(admin);
+
+    expect(res.body.numeros.reservas).toEqual({
+      total: 5,
+      porStatus: { PENDENTE: 0, CONFIRMADA: 0, CANCELADA: 1, NO_SHOW: 1, REALIZADA: 2, EXPIRADA: 1 },
+    });
+    expect(await prisma.reserva.count({ where: { status: "PENDENTE" } })).toBe(1); // GET não escreve
   });
 
   it("com IA: usa o texto da IA e manda para ela só os números agregados", async () => {
@@ -215,6 +237,30 @@ describe("GET /relatorios/resumo-semanal", () => {
       expect(primeira.body.geradoPorIa).toBe(false);
       expect(segunda.body).toMatchObject({ texto: "Agora a IA respondeu.", geradoPorIa: true });
       expect(espiao).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe("limite de uso da IA", () => {
+    it("acima do limite: números normais com o texto automático, sem chamar a IA", async () => {
+      process.env.IA_LIMITE_TOTAL_DIA = "0";
+      const espiao = jest.spyOn(clienteIa, "escreverResumoSemanal");
+
+      const res = await request(app).get(ROTA).set(admin);
+
+      expect(res.status).toBe(200);
+      expect(res.body.geradoPorIa).toBe(false);
+      expect(res.body.texto).toBe(textoDeTemplate(res.body.numeros));
+      expect(espiao).not.toHaveBeenCalled();
+    });
+
+    it("texto do cache não gasta o limite e continua valendo depois que ele acaba", async () => {
+      process.env.IA_LIMITE_TOTAL_DIA = "1";
+      jest.spyOn(clienteIa, "escreverResumoSemanal").mockResolvedValue({ texto: "Texto da IA." });
+
+      await request(app).get(ROTA).set(admin);
+      const segunda = await request(app).get(ROTA).set(admin);
+
+      expect(segunda.body).toMatchObject({ texto: "Texto da IA.", geradoPorIa: true });
     });
   });
 
